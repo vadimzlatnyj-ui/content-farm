@@ -105,25 +105,59 @@ def _overrides_path():
     return os.path.join(DATA, "overrides.json")
 
 
+def _read_json(path, default):
+    """JSON с диска. Повреждён или пуст (программу закрыли посреди записи) — берём резервную копию .bak,
+    а битый файл откладываем в сторону, чтобы программа не падала."""
+    for p in (path, path + ".bak"):
+        if not os.path.exists(p):
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, type(default)):
+                if p != path:
+                    print(f"[Ферма] {os.path.basename(path)} был повреждён — восстановлен из резервной копии")
+                return data
+        except (OSError, ValueError):
+            pass
+        if p == path:
+            try:
+                os.replace(path, path + ".broken")
+            except OSError:
+                pass
+    return default
+
+
+def _write_json(path, data, indent=1):
+    """Запись без риска: сначала во временный файл, потом подмена; прошлая версия остаётся как .bak."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=indent)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(path):
+        try:
+            shutil.copyfile(path, path + ".bak")
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
+
 def config():
     with open(os.path.join(ROOT, "config.yaml"), encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
-    if os.path.exists(_overrides_path()):
-        with open(_overrides_path(), encoding="utf-8") as f:
-            _merge(cfg, json.load(f))
+    with _lock:
+        _merge(cfg, _read_json(_overrides_path(), {}))
     return cfg
 
 
 def set_override(patch):
     """Сохраняет правку из панели поверх config.yaml."""
     with _lock:
-        cur = {}
-        if os.path.exists(_overrides_path()):
-            with open(_overrides_path(), encoding="utf-8") as f:
-                cur = json.load(f)
+        cur = _read_json(_overrides_path(), {})
         _merge(cur, patch)
-        with open(_overrides_path(), "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=2)
+        _write_json(_overrides_path(), cur, indent=2)
 
 
 # ---------- состояние ----------
@@ -134,11 +168,7 @@ _state = None
 def _load():
     global _state
     if _state is None:
-        if os.path.exists(_STATE_PATH):
-            with open(_STATE_PATH, encoding="utf-8") as f:
-                _state = json.load(f)
-        else:
-            _state = {}
+        _state = _read_json(_STATE_PATH, {})
         _state.setdefault("clips", [])
         _state.setdefault("chunks_done", [])
         _state.setdefault("slots_done", [])
@@ -148,11 +178,20 @@ def _load():
     return _state
 
 
+_bak_t = [0.0]
+
+
 def save():
     with _lock:
         tmp = _STATE_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_load(), f, ensure_ascii=False, indent=1)
+        if os.path.exists(_STATE_PATH) and time.time() - _bak_t[0] > 60:  # резервная копия — раз в минуту
+            try:
+                shutil.copyfile(_STATE_PATH, _STATE_PATH + ".bak")
+                _bak_t[0] = time.time()
+            except OSError:
+                pass
         os.replace(tmp, _STATE_PATH)
 
 

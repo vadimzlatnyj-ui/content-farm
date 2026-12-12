@@ -22,21 +22,13 @@ status = {"text": "", "busy": False}
 # ---------- шаблоны ----------
 def templates():
     with _lock:
-        if os.path.exists(TPL_PATH):
-            try:
-                with open(TPL_PATH, encoding="utf-8") as f:
-                    return [t for t in json.load(f) if t.get("preset") in zalip.CLASSES]
-            except (OSError, ValueError):
-                return []
-        return []
+        items = store._read_json(TPL_PATH, [])
+        return [t for t in items if isinstance(t, dict) and t.get("preset") in zalip.CLASSES]
 
 
 def _save_templates(items):
     with _lock:
-        tmp = TPL_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, TPL_PATH)
+        store._write_json(TPL_PATH, items)
 
 
 def save_template(name, preset, params, tid=None):
