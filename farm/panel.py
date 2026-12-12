@@ -294,10 +294,16 @@ def api_clip(cid: str, action: str, data: dict = Body(default={})):
             store.save()
     elif action == "delete":
         fp = os.path.join(store.ROOT, c["file"])
+        busy = []
         for p in (fp, describe.txt_path(c)):
-            if os.path.exists(p):
-                os.remove(p)
-        store.update_clip(cid, status="deleted")
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:  # Windows не удаляет открытый файл (ролик играет в плеере или в панели)
+                busy.append(p)
+        store.update_clip(cid, status="deleted", pending_delete=busy)
+        if busy:
+            store.log("Панель", f"{os.path.basename(busy[0])} сейчас открыт — удалю, когда освободится")
     else:
         raise HTTPException(400)
     return {"ok": True, "clip": {k: c.get(k) for k in ("meta", "about", "hashtags", "description", "title")}}

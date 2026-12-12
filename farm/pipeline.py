@@ -406,6 +406,8 @@ def cleanup(dry=False):
             fp = os.path.join(store.ROOT, cl["file"])
             if os.path.exists(fp):
                 removed.append(fp)
+    for cl in store.state()["clips"]:  # удалённые в панели, но тогда открытые в плеере
+        removed += [p for p in cl.get("pending_delete") or [] if os.path.exists(p) and p not in removed]
     if not dry:
         for p in removed:
             try:

@@ -268,9 +268,12 @@ def find(video, wav, transcript, dur, kind, cfg, name="", episode="", source_url
                 break
     if kind == "video" and sk.get("sponsorblock", True) and source_url:
         out += [(x, y, "SponsorBlock") for x, y in sponsorblock(source_url)]
-    if kind == "series" and sk.get("repeats", True) and wav:
+    if kind in ("series", "video") and sk.get("repeats", True) and wav:
+        # видео из плейлиста или одной папки (серии с YouTube, выпуски одного канала) тоже часто
+        # начинаются одной заставкой — сравниваем с соседними файлами
+        key = name if kind == "series" else "video_" + os.path.basename(os.path.dirname(os.path.abspath(video)))
         try:
-            out += [(x, y, "заставка/титры") for x, y in repeated_ranges(video, wav, dur, name, episode)]
+            out += [(x, y, "заставка/титры") for x, y in repeated_ranges(video, wav, dur, key, episode)]
         except Exception as e:  # noqa: BLE001
             store.log("Монтаж", f"поиск заставки не сработал ({str(e)[:80]})")
     zones = merge([(x, y) for x, y, _ in out], dur)
