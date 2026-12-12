@@ -13,6 +13,7 @@ WORKDIR /app
 COPY farm ./farm
 COPY run.py config.yaml .env.example ./
 COPY ad_default ./ad_default
+COPY fonts ./fonts
 # Данные (ролики, записи, настройки, ключи) — в /data, чтобы переживали обновления
 ENV FARM_HOST=0.0.0.0 FARM_HOME=/data FARM_NO_BROWSER=1 HF_HOME=/data/models PYTHONUNBUFFERED=1
 VOLUME /data

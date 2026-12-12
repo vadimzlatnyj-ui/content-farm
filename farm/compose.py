@@ -10,56 +10,25 @@ import cairo
 W, H, HALF = 1080, 1920, 960
 
 
-# ---------- картинки с текстом (cairo, кириллица без проблем со шрифтами ffmpeg) ----------
-def _font(ctx, family, size, bold=True):
-    ctx.select_font_face(family, cairo.FONT_SLANT_NORMAL,
-                         cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
-    ctx.set_font_size(size)
+# ---------- картинки с текстом (свободные шрифты из папки fonts, см. fonts.py) ----------
+from . import fonts as _fonts  # noqa: E402
 
 
-def _wrap(ctx, text, max_w):
-    lines, line = [], ""
-    for word in text.split():
-        t = f"{line} {word}".strip()
-        if ctx.text_extents(t).x_advance > max_w and line:
-            lines.append(line)
-            line = word
-        else:
-            line = t
-    if line:
-        lines.append(line)
-    return lines
-
-
-def text_png(path, text, size=64, family="Arial", max_w=960, color=(1, 1, 1), stroke=10, upper=False):
+def text_png(path, text, size=64, family="Montserrat", max_w=960, color=(1, 1, 1), stroke=10, upper=False):
     """Прозрачная PNG 1080 px шириной с текстом по центру и чёрной обводкой."""
     text = text.upper() if upper else text
-    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 10, 10))
-    _font(probe, family, size)
-    lines = _wrap(probe, text, max_w)
+    lines = _fonts.wrap(family, size, text, max_w)
     lh = size * 1.18
     h = int(lh * len(lines) + stroke * 2 + size * 0.4)
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, h)
     ctx = cairo.Context(surf)
-    _font(ctx, family, size)
-    ctx.set_line_join(cairo.LINE_JOIN_ROUND)
     for i, ln in enumerate(lines):
-        ext = ctx.text_extents(ln)
-        x = (W - ext.x_advance) / 2
-        y = stroke + size + i * lh
-        ctx.new_path()
-        ctx.move_to(x, y)
-        ctx.text_path(ln)
-        ctx.set_source_rgb(0, 0, 0)
-        ctx.set_line_width(stroke)
-        ctx.stroke_preserve()
-        ctx.set_source_rgb(*color)
-        ctx.fill()
+        _fonts.draw(ctx, ln, W / 2, stroke + size + i * lh, size, color, stroke=stroke / 2, name=family)
     surf.write_to_png(path)
     return h
 
 
-def placeholder_png(path, family="Arial"):
+def placeholder_png(path, family="Montserrat"):
     """Заглушка верхней половины: «Твоё видео здесь»."""
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, HALF)
     ctx = cairo.Context(surf)
@@ -86,15 +55,11 @@ def placeholder_png(path, family="Arial"):
     ctx.close_path()
     ctx.fill()
     for txt, size, dy, alpha in (("ТВОЁ ВИДЕО ЗДЕСЬ", 76, 110, 1), ("момент со стрима, 9:16 сверху", 38, 175, 0.7)):
-        _font(ctx, family, size, bold=size > 50)
-        ext = ctx.text_extents(txt)
-        ctx.set_source_rgba(1, 1, 1, alpha)
-        ctx.move_to((W - ext.x_advance) / 2, HALF / 2 + dy)
-        ctx.show_text(txt)
+        _fonts.draw(ctx, txt, W / 2, HALF / 2 + dy, size, alpha=alpha, name=family, bold=size > 50)
     surf.write_to_png(path)
 
 
-def ad_placeholder_png(path, text="Реклама Playerok", family="Arial", w=900, h=300):
+def ad_placeholder_png(path, text="Реклама Playerok", family="Montserrat", w=900, h=300):
     """Заглушка баннера, пока нет настоящего баннера из кампании."""
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     ctx = cairo.Context(surf)
@@ -112,18 +77,12 @@ def ad_placeholder_png(path, text="Реклама Playerok", family="Arial", w=9
     ctx.stroke()
     for txt, size, y, col in ((text, 64, h / 2 + 4, (0.08, 0.07, 0.12)),
                               ("сюда встанет баннер из кампании", 32, h / 2 + 62, (0.4, 0.38, 0.5))):
-        _font(ctx, family, size, bold=size > 40)
-        ext = ctx.text_extents(txt)
-        ctx.set_source_rgb(*col)
-        ctx.move_to((w - ext.x_advance) / 2, y)
-        ctx.show_text(txt)
+        _fonts.draw(ctx, txt, w / 2, y, size, col, name=family, bold=size > 40)
     surf.write_to_png(path)
 
 
-def pill_png(path, text, family="Arial", size=40):
-    probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 10, 10))
-    _font(probe, family, size)
-    tw = probe.text_extents(text).x_advance
+def pill_png(path, text, family="Montserrat", size=40):
+    tw = _fonts.width(family, size, text)
     w, h = int(tw + 64), int(size * 1.8)
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     ctx = cairo.Context(surf)
@@ -133,16 +92,13 @@ def pill_png(path, text, family="Arial", size=40):
     ctx.close_path()
     ctx.set_source_rgb(1, 0.33, 0.42)
     ctx.fill()
-    _font(ctx, family, size)
-    ctx.set_source_rgb(1, 1, 1)
-    ctx.move_to(32, h / 2 + size * 0.36)
-    ctx.show_text(text)
+    _fonts.draw(ctx, text, 32, h / 2 + size * 0.36, size, align="left", name=family)
     surf.write_to_png(path)
     return w, h
 
 
 # ---------- субтитры ----------
-def write_ass(path, segments, family="Arial", y=860, avoid=None):
+def write_ass(path, segments, family="Montserrat", y=860, avoid=None):
     """avoid: (t0, t1, y2) — в это время (показ рекламы) субтитры ставятся на высоту y2."""
     """segments: [(start, end, text)] в секундах относительно начала клипа."""
     def ts(t):
@@ -154,7 +110,7 @@ def write_ass(path, segments, family="Arial", y=860, avoid=None):
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Sub,{family},72,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,5,60,60,0,1\n\n"
+        f"Style: Sub,{_fonts.ASS_NAME[_fonts.family(family)]},72,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,7,2,5,60,60,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     with open(path, "w", encoding="utf-8") as f:
@@ -237,7 +193,7 @@ def fill_filter(idx, w, h, src, out):
 
 def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0, title="",
             subtitles=None, ad=None, bottom_start=0.0, pings_wav=None, ping_volume=0.25,
-            family="Arial", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None):
+            family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None):
     """Собирает шортс.
 
     layout: "split" — сверху видео, снизу залипалка (bottom_video);
@@ -359,7 +315,7 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
             alt = ad_box[2] - 80 if ad_box[2] - 80 > 250 else ad_box[3] + 80
             avoid = (ad_box[0], ad_box[1], int(alt))
         write_ass(ass, subtitles, family, y=sy, avoid=avoid)
-        filters.append(f"[{cur}]subtitles='{_ff_path(ass)}'[vs]")
+        filters.append(f"[{cur}]subtitles='{_ff_path(ass)}':fontsdir='{_ff_path(_fonts.fonts_dir())}'[vs]")
         cur = "vs"
 
     # звук: звук стрима + тихие отскоки

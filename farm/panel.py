@@ -238,7 +238,7 @@ def _fill_descriptions():
 
 @app.post("/api/settings")
 def api_settings(patch: dict = Body(...)):
-    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe"}
+    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe", "font"}
     patch = {k: v for k, v in patch.items() if k in allowed}
     store.set_override(patch)
     if "streamers" in patch:
@@ -571,7 +571,7 @@ def api_ad_preview(layout: str = "split", what: str = "banner", name: str = ""):
     subs = [(0, secs, "тут субтитры")]
     ad_c = None if what == "midroll" else {**ad, "_from": 0, "_to": secs}
     compose.compose(out, bottom, top, duration=secs, title="Название ролика", subtitles=subs, ad=ad_c,
-                    family=cfg.get("font", "Arial"), layout="full" if full else "split")
+                    family=cfg.get("font", "Montserrat"), layout="full" if full else "split")
     at = 0.5
     if what == "midroll":
         mf = ad.get("midroll")

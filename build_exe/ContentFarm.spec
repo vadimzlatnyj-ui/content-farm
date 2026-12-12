@@ -11,6 +11,7 @@ datas = [
     (os.path.join(ROOT, ".env.example"), "."),
     (os.path.join(ROOT, "farm", "panel.html"), "farm"),
     (os.path.join(ROOT, "farm", "zalip.html"), "farm"),
+    (os.path.join(ROOT, "fonts"), "fonts"),  # свободные шрифты (OFL) для надписей и субтитров
     (os.path.join(ROOT, "ad_default", "ad_midrolls"), os.path.join("ad_default", "ad_midrolls")),
     (os.path.join(ROOT, "ad_default", "ad_banners"), os.path.join("ad_default", "ad_banners")),
 ]
@@ -18,7 +19,7 @@ binaries = []
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("farm") + ["tzdata"]
 
 for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "tokenizers", "streamlink", "yt_dlp",
-            "cairo", "tzdata", "certifi", "segno"):
+            "cairo", "tzdata", "certifi", "segno", "PIL"):
     try:
         d, b, h = collect_all(pkg)
     except Exception as e:  # пакет не установлен — пропускаем

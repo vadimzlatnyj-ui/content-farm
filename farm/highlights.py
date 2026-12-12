@@ -112,13 +112,15 @@ def loudness(wav_path):
     return 20 * np.log10(np.sqrt((a ** 2).mean(axis=1)) + 1e-6)
 
 
-def pick_by_loudness(db, count, lmin, lmax):
-    """Окна с самыми громкими всплесками (крики, смех, реакции)."""
+def pick_by_loudness(db, count, lmin, lmax, blocked=None):
+    """Окна с самыми громкими всплесками (крики, смех, реакции). blocked — секунды, которые брать нельзя."""
     if len(db) < lmin:
         return []
     base = np.convolve(db, np.ones(30) / 30, mode="same")
     score = np.clip(db - base, 0, None)
     moments, used = [], np.zeros(len(db), bool)
+    if blocked is not None:
+        used |= blocked[:len(db)]
     L = int((lmin + lmax) / 2)
     for _ in range(count):
         s = np.convolve(score * ~used, np.ones(8), mode="same")
@@ -191,6 +193,12 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
     from . import ai
     prompt = (
         _intro(kind, name, episode) + f" Нужно до {count} моментов, каждый длиной от {lmin} до {lmax} секунд. "
+        "Каждый момент обязательно заканчивается законченной мыслью: концом фразы, ответом, реакцией или панчлайном — "
+        "не на полуслове и не посреди диалога. "
+        f"Если сцена не умещается в {lmax} секунд, верни её целиком (но не длиннее {2 * lmax} секунд): "
+        "программа сама разделит её на 2 части в месте, где зрителю захочется узнать продолжение. "
+        "Не бери заставку и вступительную песню, титры, «ранее в сериале», анонс следующей серии, рекламу, "
+        "приветствия и просьбы подписаться. "
         "Если ничего по-настоящему интересного нет — верни меньше или пустой массив. "
         "Для каждого придумай короткое название в живом разговорном стиле, 2–6 слов, без кавычек и хэштегов, "
         "как пишут зрители (пример: «Ограбление в лесу», «Не орите на меня»). "
@@ -209,8 +217,8 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         s, e = float(it["start"]), float(it["end"])
         if e - s < lmin:
             e = s + lmin
-        if e - s > lmax:
-            e = s + lmax
+        if e - s > 2 * lmax:  # длинную сцену разделим на 2 части, длиннее — обрежем по концу фразы
+            e = s + 2 * lmax
         tags = it.get("tags") or []
         if isinstance(tags, str):
             tags = tags.replace(",", " ").split()
@@ -299,8 +307,109 @@ def about_from_text(transcript, mo, limit=160):
     return f"«{txt}»"
 
 
+# ---------- границы моментов: начало и конец по фразам ----------
+END_P = (".", "!", "?", "…")
+
+
+def _words(transcript):
+    out = []
+    for s, e, t, ws in transcript:
+        if ws:
+            out += [(a, b, w) for a, b, w in ws if w]
+        elif t:
+            out.append((s, e, t))
+    return sorted(out)
+
+
+def _bounds(words):
+    """Где можно закончить ролик: после каждого слова (никогда на полуслове).
+    (конец слова, начало следующего, сила: 2 — конец фразы . ! ? …, +1 — пауза, +1 — длинная пауза, слово)."""
+    res = []
+    for i, (s, e, w) in enumerate(words):
+        nxt = words[i + 1][0] if i + 1 < len(words) else e + 5
+        gap = nxt - e
+        sc = (2 if w.rstrip("»\"')").endswith(END_P) else 0) + (1 if gap >= 0.7 else 0) + (1 if gap >= 1.5 else 0)
+        res.append((e, nxt, sc, w))
+    return res
+
+
+def _pick_end(bounds, s, target, lo, hi):
+    """Конец ролика: законченная фраза рядом с target, в пределах [s+lo, s+hi]."""
+    good = [b for b in bounds if s + lo <= b[0] <= s + hi]
+    if not good:
+        return None
+    pool = [b for b in good if b[2] >= 2] or [b for b in good if b[2] >= 1] or good
+    after = [b for b in pool if b[0] >= target - 1.5]
+    return min(after, key=lambda b: b[0]) if after else max(pool, key=lambda b: b[0])
+
+
+def _end_time(b, dur):
+    return min(dur, b[0] + min(0.6, max(0.05, b[1] - b[0] - 0.1)))
+
+
+def _start_time(bounds, words, s):
+    """Начало ролика — начало фразы, в которой стоит s (чуть раньше первого слова)."""
+    starts = [words[0][0]] + [b[1] for b in bounds if b[2] >= 1]
+    cand = [x for x in starts if s - 6 <= x <= s + 1.0]
+    if not cand:
+        return s
+    x = max(cand)
+    prev_end = max([b[0] for b in bounds if b[0] <= x - 0.01] or [0.0])
+    return max(prev_end + 0.05, x - 0.25, 0.0)
+
+
+def shape_moment(mo, words, bounds, lmin, lmax, dur, zones=()):
+    """Подгоняет момент под законченные фразы. Длинная сцена → 2 части (первая обрывается на интриге).
+    Возвращает список из 0, 1 или 2 моментов."""
+    from . import skipzones
+    s, natural = mo["start"], mo["end"]
+    if skipzones.overlap(s, natural, zones) > 0.5 * max(1.0, natural - s):
+        return []  # момент почти целиком в заставке, титрах или рекламе
+    for z0, z1 in zones:  # начало попало в заставку/титры — сдвигаем за них
+        if z0 <= s < z1:
+            s = z1
+    # дальше первой запретной зоны ролик не продолжается
+    limit = min([z0 for z0, _ in zones if z0 > s] + [dur])
+    if not words:
+        e = min(natural, s + lmax, limit)
+        return [{**mo, "start": s, "end": e}] if e - s >= min(lmin, 5) else []
+    s = _start_time(bounds, words, s)
+    natural = min(natural, limit)
+    room = limit - s
+    if room < min(lmin, 5):
+        return []
+    lo = min(lmin, room)
+    if natural - s <= lmax or room < 2 * lmin:
+        b = _pick_end(bounds, s, natural, lo, min(lmax, room))
+        e = _end_time(b, dur) if b else min(s + lmax, limit)
+        return [{**mo, "start": s, "end": min(e, limit)}]
+    # две части: первая заканчивается на вопросе / восклицании / паузе ближе к середине сцены
+    mid = s + min((natural - s) / 2, lmax)
+    c1 = [b for b in bounds if s + lmin <= b[0] <= s + lmax and b[2] >= 1]
+    if c1:
+        b1 = min(c1, key=lambda b: abs(b[0] - mid) - (4 if b[3].rstrip("»\"')").endswith(("?", "!", "…")) else 0)
+                 - (2 if b[2] >= 3 else 0))
+        p2 = _start_time(bounds, words, b1[1])
+        b2 = _pick_end(bounds, p2, natural, min(lmin, limit - p2), min(lmax, limit - p2)) if limit - p2 >= lmin else None
+        if b2:
+            e1, e2 = _end_time(b1, dur), _end_time(b2, dur)
+            title = (mo.get("title") or "").strip()
+            about = (mo.get("about") or "").strip()
+            one = {**mo, "start": s, "end": min(e1, p2), "part": 1,
+                   "title": f"{title} · часть\u00a01".strip(" ·"),
+                   "about": (about + " Продолжение — во 2 части.").strip()}
+            two = {**mo, "start": p2, "end": min(e2, limit), "part": 2,
+                   "title": f"{title} · часть\u00a02".strip(" ·"),
+                   "about": ("Продолжение. " + about).strip()}
+            if skipzones.overlap(two["start"], two["end"], zones) < 1:
+                return [one, two]
+    b = _pick_end(bounds, s, natural, lo, min(lmax, room))
+    e = _end_time(b, dur) if b else min(s + lmax, limit)
+    return [{**mo, "start": s, "end": min(e, limit)}]
+
+
 def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_total=0, episode="",
-                 progress=None):
+                 progress=None, source_url=""):
     """Возвращает (moments, transcript, duration).
 
     Стрим: один кусок, count моментов. Видео и сериалы: файл делится на окна по window секунд,
@@ -319,8 +428,18 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
     from . import ai
     provider = ai.provider_of(cfg)
     need_text = m.get("subtitles", True) or provider is not None
+    from . import skipzones
     transcript = transcribe(wav, cfg, (lambda f: progress("распознаю речь", f)) if progress else None,
                             dur) if need_text else []
+    transcript = skipzones.clean_transcript(transcript)
+    if progress:
+        progress("ищу заставку и титры", 0)
+    zones = skipzones.find(video, wav, transcript, dur, kind, cfg, name, episode, source_url)
+    blocked = np.zeros(len(db), bool)
+    for z0, z1 in zones:
+        blocked[int(z0):int(math.ceil(z1))] = True
+    # фразы из заставки, титров и рекламы нейросеть не увидит — выбрать их она не сможет
+    usable = [x for x in transcript if skipzones.overlap(x[0], x[1], zones) < 0.5 * (x[1] - x[0])]
     window = float(window or dur or 1)
     windows = []
     t = 0.0
@@ -336,7 +455,7 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
     for wi, (w0, w1) in enumerate(windows):
         if progress:
             progress("ищу моменты", wi / max(1, len(windows)))
-        part = [x for x in transcript if x[0] >= w0 and x[0] < w1]
+        part = [x for x in usable if x[0] >= w0 and x[0] < w1]
         found = None
         if use_ai:
             pname = ai.PROVIDERS[provider]["name"]
@@ -349,7 +468,7 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
                 use_ai = False  # не дёргаем API на каждом окне, если он не работает
         if found is None:
             found = [{"start": mo["start"] + w0, "end": mo["end"] + w0}
-                     for mo in pick_by_loudness(db[int(w0):int(w1)], count, lmin, lmax)]
+                     for mo in pick_by_loudness(db[int(w0):int(w1)], count, lmin, lmax, blocked[int(w0):int(w1)])]
             for mo in found:
                 mo["title"] = _title_from_text(transcript, mo, kind)
         for mo in found:
@@ -359,13 +478,23 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
                 mo["about"] = about_from_text(transcript, mo)
         moments.extend(found)
     moments = [mo for mo in moments if mo["start"] < dur]
-    for mo in moments:
-        mo["end"] = min(mo["end"], dur)
-    moments = [mo for mo in moments if mo["end"] - mo["start"] >= min(lmin, 5)]
     if max_total and len(moments) > max_total:
         # равномерно по всему видео, а не только из начала
         step = len(moments) / max_total
         moments = [moments[int(i * step)] for i in range(max_total)]
+    # концы по законченным фразам; длинные сцены — в 2 части; ничего из заставки и титров
+    words = _words(transcript)
+    bounds = _bounds(words)
+    shaped = []
+    for mo in sorted(moments, key=lambda x: x["start"]):
+        group = shape_moment(mo, words, bounds, lmin, lmax, dur, zones)
+        if not group or any(p["end"] - p["start"] < min(lmin, 5) or
+                            skipzones.overlap(p["start"], p["end"], zones) > 1.0 for p in group):
+            continue
+        if shaped and group[0]["start"] < shaped[-1]["end"] - 1.0:
+            continue  # пересекается с предыдущим роликом
+        shaped += group
+    moments = shaped
     try:
         os.remove(wav)
         os.rmdir(tmp)

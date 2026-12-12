@@ -14,5 +14,5 @@ def make_example(out, preset="rings", seconds=20):
     ad = ad_settings(cfg) or {"mode": "slot", "start": 6, "duration": 5, "label": "Реклама · {s} сек"}
     compose.compose(out, zv, None, duration=seconds, title="Подпись к ролику пишет нейросеть",
                     subtitles=[(1, 4, "а вот тут субтитры"), (4.2, 7, "со словами стримера")],
-                    ad=ad, pings_wav=zw, family=cfg.get("font", "Arial"))
+                    ad=ad, pings_wav=zw, family=cfg.get("font", "Montserrat"))
     return out

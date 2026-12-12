@@ -68,6 +68,14 @@ jobs:
             Start-Sleep 3
             try { $r = Invoke-RestMethod http://127.0.0.1:8000/api/update; $ok = $true; break } catch {}
           }
+          if ($ok) {
+            # шрифты: кадр «Почти победы» с надписями (свободный шрифт из папки fonts)
+            $sid = (Invoke-RestMethod -Method Post -ContentType "application/json" -Body '{"preset":"plinko","params":{"drama":true}}' http://127.0.0.1:8000/api/zgen/preview).sid
+            Start-Sleep 2
+            $png = Invoke-WebRequest "http://127.0.0.1:8000/api/zgen/frame/$sid" -UseBasicParsing
+            if ($png.RawContentLength -lt 5000) { Stop-Process -Id $p.Id -Force; throw "кадр залипалки не нарисовался" }
+            if (-not (Test-Path "dist/ContentFarm/_internal/fonts/Montserrat-Black.ttf")) { Stop-Process -Id $p.Id -Force; throw "нет папки fonts" }
+          }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "программа не запустилась" }
           if ($r.current -ne "${{ inputs.version }}") { throw "версия в программе: $($r.current)" }

@@ -239,13 +239,13 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
     target = out[:-4] + ".base.mp4" if mid else out
     if layout in ("full", "crop"):
         compose.compose(target, None, top_video, top_start=start, duration=duration, title=title,
-                        subtitles=subs, ad=ad_c, family=cfg.get("font", "Arial"), layout=layout)
+                        subtitles=subs, ad=ad_c, family=cfg.get("font", "Montserrat"), layout=layout)
     else:
         zv, zs, zw, loop = zalip_src or pick_zalip(duration, cfg)
         vol = float(cfg["zalip"].get("ping_volume", 0.15))
         compose.compose(target, zv, top_video, top_start=start, duration=duration, title=title,
                         subtitles=subs, ad=ad_c, bottom_start=zs, bottom_loop=loop,
-                        pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Arial"),
+                        pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Montserrat"),
                         bottom_fill=pick_fill(zv, cfg))
     if mid:
         try:
@@ -316,7 +316,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
 
     if layout_override:
         layout = layout_override
-    moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress, **kw)
+    moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress,
+                                                       source_url=meta.get("source_url", ""), **kw)
     made = 0
     group = safe_name(name)
     for k, mo in enumerate(moments):

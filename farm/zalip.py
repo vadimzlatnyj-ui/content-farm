@@ -11,6 +11,8 @@ import wave
 
 import numpy as np
 
+from . import fonts
+
 try:
     import cairo
 except ImportError:  # pragma: no cover
@@ -421,17 +423,8 @@ class Base:
 
     def text(self, ctx, txt, x, y, size, rgb, alpha=1.0):
         k = self.k
-        ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        ctx.set_font_size(size * k)
-        ext = ctx.text_extents(txt)
         ctx.new_path()
-        ctx.move_to(x - ext.x_advance / 2, y)
-        ctx.text_path(txt)
-        ctx.set_source_rgba(0, 0, 0, 0.85 * alpha)
-        ctx.set_line_width(5 * k)
-        ctx.stroke_preserve()
-        ctx.set_source_rgba(*rgb, alpha)
-        ctx.fill()
+        fonts.draw(ctx, txt, x, y, size * k, rgb, alpha, stroke=2.5 * k, stroke_alpha=0.85 * alpha)
 
     def bar(self, ctx, y, frac, rgb, h=13):
         k = self.k
@@ -582,16 +575,8 @@ class Base:
         elif self.p["counter"]:
             txt = self.info()
             if txt:
-                ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-                ctx.set_font_size(30 * k)
-                ext = ctx.text_extents(txt)
-                ctx.move_to((self.W - ext.x_advance) / 2, 40 * k)
-                ctx.text_path(txt)
-                ctx.set_source_rgb(0, 0, 0)
-                ctx.set_line_width(6 * k)
-                ctx.stroke_preserve()
-                ctx.set_source_rgb(1, 1, 1)
-                ctx.fill()
+                ctx.new_path()
+                fonts.draw(ctx, txt, self.W / 2, 40 * k, 30 * k, stroke=3 * k)
 
     def paint(self, ctx):
         pass
@@ -1457,18 +1442,14 @@ class Plinko(Base):
         nb = len(self.mults)
         bw = self.wB / nb
         ybin = self.bottom - self.binh
-        ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        ctx.set_font_size(min(26 * k, bw * 0.45))
+        fsz = min(26 * k, bw * 0.45)
         for q, m in enumerate(self.mults):
             c = self.col(q / nb)
             ctx.set_source_rgba(*c, 0.25)
             ctx.rectangle(self.x0 + q * bw + 2 * k, ybin, bw - 4 * k, self.binh)
             ctx.fill()
-            txt = f"×{m}"
-            ext = ctx.text_extents(txt)
-            ctx.set_source_rgb(*c)
-            ctx.move_to(self.x0 + q * bw + (bw - ext.x_advance) / 2, self.bottom - 12 * k)
-            ctx.show_text(txt)
+            ctx.new_path()
+            fonts.draw(ctx, f"×{m}", self.x0 + q * bw + bw / 2, self.bottom - 12 * k, fsz, c)
         ctx.new_path()
         for q in range(nb + 1):
             ctx.move_to(self.x0 + q * bw, ybin)
@@ -1713,17 +1694,14 @@ class PaintWar(Base):
             for row in self.cells:
                 for t in row:
                     cnt[t] += 1
-            ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-            ctx.set_font_size(28 * self.k)
+            fsz = 28 * self.k
             parts = [str(c) for c in cnt]
-            total_w = sum(ctx.text_extents(x).x_advance for x in parts) + 30 * self.k * (len(parts) - 1)
+            total_w = sum(fonts.width(fonts.DEFAULT, fsz, x) for x in parts) + 30 * self.k * (len(parts) - 1)
             x = (self.W - total_w) / 2
             y = self.y0 + self.S + 36 * self.k
+            ctx.new_path()
             for t, txt in enumerate(parts):
-                ctx.set_source_rgb(*self.tc[t])
-                ctx.move_to(x, y)
-                ctx.show_text(txt)
-                x += ctx.text_extents(txt).x_advance + 30 * self.k
+                x += fonts.draw(ctx, txt, x, y, fsz, self.tc[t], align="left") + 30 * self.k
 
     def draw_ball_shape(self, ctx, b, c):
         ctx.new_path()
