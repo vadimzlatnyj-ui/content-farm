@@ -29,9 +29,14 @@ jobs:
 
       - name: Версия
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ inputs.version }}"
           if ($v -notmatch '^\d+(\.\d+)+$') { throw "версия должна быть вида 2026.12.20" }
+          gh release view $v *> $null
+          if ($LASTEXITCODE -eq 0) { throw "версия $v уже выпущена — укажи следующий номер" }
+          $global:LASTEXITCODE = 0
           Set-Content -Path farm/__init__.py -Value "__version__ = `"$v`"" -Encoding utf8
 
       - name: Зависимости
