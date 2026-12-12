@@ -36,7 +36,10 @@ def transcribe(wav_path, cfg, progress=None, total=None):
         try:
             if _whisper is None:
                 _whisper = _load_whisper(m, cpu=attempt > 0, mirror=attempt == 2)
-            segs, _ = _whisper.transcribe(wav_path, language=lang, vad_filter=True, word_timestamps=True)
+            # звук отдаём готовым массивом (wav 16 кГц моно уже сделан ffmpeg) — без PyAV внутри faster-whisper,
+            # у которого новые версии ломают чтение файлов (ошибка «metadata_errors»)
+            segs, _ = _whisper.transcribe(_wav_array(wav_path), language=lang, vad_filter=True,
+                                          word_timestamps=True)
             out = []
             for s in segs:
                 words = [(w.start, w.end, w.word.strip()) for w in (s.words or [])]
@@ -68,6 +71,22 @@ def transcribe(wav_path, cfg, progress=None, total=None):
     store.log("Монтаж", f"распознавание речи не сработало ({(last or '')[:160]}) — без субтитров. "
                         "Нужен интернет при первом запуске: модель речи скачивается один раз (~500 МБ)")
     return []
+
+
+def _wav_array(path):
+    """WAV → float32 16 кГц моно для Whisper."""
+    with wave.open(path) as w:
+        sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    if sw != 2:
+        raise RuntimeError(f"неожиданный WAV: {sw * 8} бит")
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        a = a.reshape(-1, ch).mean(axis=1)
+    if sr != 16000:  # на всякий случай: простая передискретизация
+        n = int(len(a) * 16000 / sr)
+        a = np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype(np.float32)
+    return a
 
 
 def _load_whisper(m, cpu=False, mirror=False):
