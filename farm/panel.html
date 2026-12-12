@@ -109,6 +109,8 @@ dialog::backdrop{background:#0009}
 <body>
 <div class="wrap">
   <h1>Контент-ферма</h1>
+  <div id="updBanner" class="card" hidden style="margin:8px 0 14px;border-color:var(--acc)"><b>🔔 Вышла новая версия <span id="updBV"></span></b> <span class="hint" id="updBC"></span>
+    <button class="main" id="updBGo" style="margin-left:10px">Посмотреть и обновить</button></div>
   <p class="sub" id="sub">Загрузка…</p>
 
   <div class="card" style="margin-bottom:14px" id="remCard"><h2>📱 Телефон и интернет <span class="pill off" id="pRem">выкл</span></h2>
@@ -137,12 +139,18 @@ dialog::backdrop{background:#0009}
         <p class="hint" style="margin:0">Скачал новый <code>ContentFarm_windows.zip</code> — выбери его здесь, распаковывать не нужно. Программа закроется, заменит себя и откроется снова. Настройки, ключи, ролики и залипалки останутся.</p>
         <div class="row"><input type="file" id="updFile" accept=".zip" hidden><button class="main" id="updUp">Обновить из архива…</button></div></div>
       <div class="kbox"><h3>Автоматически</h3>
-        <label class="f">Откуда брать новые версии<input id="updSrc" placeholder="владелец/репозиторий на GitHub или https://…/update.json"></label>
-        <label class="switch"><input type="checkbox" id="updAuto"> ставить сама (когда ничего не нарезается)</label>
+        <label class="f">Откуда брать новые версии<input id="updSrc" placeholder="vadimzlatnyj-ui/content-farm"></label>
+        <p class="hint" style="margin:0" id="updPage"></p>
+        <label class="switch"><input type="checkbox" id="updAuto"> ставить сама, без вопроса (когда ничего не нарезается)</label>
         <div class="row"><button id="updSave">Сохранить</button><button id="updCheck">Проверить сейчас</button><button class="main" id="updGo" hidden>Обновить</button></div>
         <p class="hint" style="margin:0">Проверка раз в 6 часов. Новая версия — это релиз на GitHub с файлом ContentFarm_windows.zip (тег вида 2026.12.20).</p></div>
     </div>
     <div class="kst" id="updSt"></div>
+    <div id="updAsk" class="kbox" hidden style="margin-top:10px;border-color:var(--acc)">
+      <h3 id="updAskT"></h3>
+      <p class="hint" style="margin:0 0 6px;white-space:pre-wrap" id="updAskN"></p>
+      <p class="hint" style="margin:0">Скачается архив (~290 МБ), программа закроется и через несколько секунд откроется снова. Настройки, ключи, ролики и залипалки останутся.</p>
+      <div class="row"><button class="main" id="updYes">Да, скачать и обновить</button><button id="updNo">Отмена</button></div></div>
   </div>
 
   <div class="card" style="margin-bottom:14px"><h2>🔑 Ключи и нейросеть</h2>
@@ -502,21 +510,28 @@ $('remLan').onchange=async()=>{if(!await remSet({enabled:$('remLan').checked}))$
 $('remTun').onclick=async()=>{const on=R&&(R.tunnel.state==='off'||R.tunnel.state==='error');await remSet({tunnel:on})};
 $('remLogout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});location.href='/login'};
 loadRemote();setInterval(loadRemote,10000);
-let U=null,updWait=false;
+let U=null,updWait=false,updAuto0=false;
 async function loadUpd(){try{U=await (await fetch('/api/update')).json()}catch(e){if(updWait)$('updSt').textContent='Перезапускаюсь… страница обновится сама';return}
  if(updWait&&U.status!=='restarting'){location.reload();return}
  $('pUpd').textContent='версия '+U.current;$('pUpd').className='pill'+(U.status==='available'?' on':'');
  $('updNow').textContent=U.supported?'':(U.frozen?'Самообновление работает только в ContentFarm.exe на Windows.':'Запущено из исходников: обновляй архивом с исходниками (или git pull) — кнопки ниже для ContentFarm.exe.');
  if(document.activeElement!==$('updSrc'))$('updSrc').value=U.source||'';$('updAuto').checked=!!U.auto;
+ $('updPage').innerHTML=U.page?'📦 Все версии: <a href="'+U.page+'" target="_blank" rel="noopener" style="color:var(--acc)">'+U.page.replace('https://','')+' ↗</a>':'';
+ $('updBanner').hidden=U.status!=='available';$('updBV').textContent=U.latest;$('updBC').textContent='(у тебя '+U.current+')';
+ if(U.status==='idle'&&!U.checked&&U.source&&!updAuto0){updAuto0=true;post('/api/update/check').then(loadUpd)}
  $('updGo').hidden=U.status!=='available';$('updGo').textContent='Обновить до '+U.latest;
- const M={idle:'',checking:'Проверяю…',uptodate:'✓ У тебя последняя версия'+(U.checked?' (проверено '+U.checked+')':''),available:'Доступна версия '+U.latest+(U.notes?' — '+U.notes.slice(0,300):''),downloading:'Скачиваю новую версию… '+U.progress+'%',installing:'Распаковываю…',restarting:'Программа перезапускается — подожди 10–30 секунд',error:'✕ '+U.error};
+ const M={idle:'',checking:'Проверяю…',uptodate:'✓ Обновлений нет — у тебя последняя версия '+U.current+(U.checked?' (проверено '+U.checked+')':''),available:'Доступна версия '+U.latest+(U.notes?' — '+U.notes.slice(0,300):''),downloading:'Скачиваю новую версию… '+U.progress+'%',installing:'Распаковываю…',restarting:'Программа перезапускается — подожди 10–30 секунд',error:'✕ '+U.error};
  $('updSt').textContent=(M[U.status]||'')+(U.update_error?'\nПрошлое обновление не удалось: '+U.update_error:'');$('updSt').className='kst'+(U.status==='error'?' bad':U.status==='uptodate'?' ok':'');
  if(U.status==='restarting')updWait=true}
 loadUpd();setInterval(loadUpd,4000);
 $('updSave').onclick=async()=>{await post('/api/update/settings',{source:$('updSrc').value.trim(),auto:$('updAuto').checked});loadUpd()};
 $('updAuto').onchange=()=>$('updSave').click();
 $('updCheck').onclick=async()=>{$('updSt').textContent='Проверяю…';await post('/api/update/check');loadUpd()};
-$('updGo').onclick=async()=>{if(!confirm('Обновить до '+U.latest+'? Программа закроется и откроется снова.'))return;await post('/api/update/install');updWait=true;loadUpd()};
+function askUpd(){$('updAskT').textContent='Обновить до версии '+U.latest+'? Сейчас у тебя '+U.current+'.';
+ $('updAskN').textContent=U.notes?'Что нового: '+U.notes.slice(0,600):'';$('updAsk').hidden=false;$('updCard').scrollIntoView({behavior:'smooth'})}
+$('updGo').onclick=askUpd;$('updBGo').onclick=askUpd;
+$('updNo').onclick=()=>{$('updAsk').hidden=true};
+$('updYes').onclick=async()=>{$('updAsk').hidden=true;await post('/api/update/install');updWait=true;loadUpd()};
 $('updUp').onclick=()=>$('updFile').click();
 $('updFile').onchange=async()=>{const f=$('updFile').files[0];if(!f)return;$('updSt').className='kst';$('updSt').textContent='Загружаю архив… это может занять минуту';
  const r=await fetch('/api/update/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});const j=await r.json().catch(()=>({}));$('updFile').value='';

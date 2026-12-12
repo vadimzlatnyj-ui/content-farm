@@ -205,7 +205,7 @@ def busy():
 
 def loop():
     """Раз в 6 часов проверяет обновления; с update.auto — ставит сам, когда ничего не нарезается."""
-    time.sleep(60)
+    time.sleep(20)  # первая проверка вскоре после запуска
     while True:
         c = _cfg()
         if c.get("source") and c.get("check", True):
@@ -223,7 +223,15 @@ def info():
     c = _cfg()
     return {**{k: v for k, v in state.items()}, "current": __version__, "supported": supported(),
             "source": c.get("source", ""), "auto": bool(c.get("auto")), "frozen": store.FROZEN,
-            "update_error": _last_error()}
+            "page": page_url(c.get("source", "")), "update_error": _last_error()}
+
+
+def page_url(src):
+    """Страница, где лежат все версии (для ссылки в панели)."""
+    src = str(src or "").strip()
+    if re.fullmatch(r"[\w.-]+/[\w.-]+", src):
+        return f"https://github.com/{src}/releases"
+    return src if src.startswith("https://") else ""
 
 
 def _last_error():
