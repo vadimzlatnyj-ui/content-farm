@@ -52,6 +52,13 @@ def newer(v):
 
 
 # ---------- проверка ----------
+def normalize_source(src):
+    """Любая ссылка на репозиторий GitHub (…/releases, …/tree/main, .git) → «владелец/имя»."""
+    src = str(src or "").strip()
+    m = re.match(r"^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$", src, re.I)
+    return f"{m.group(1)}/{m.group(2)}" if m else src
+
+
 def _github_latest(src):
     """Последний релиз на GitHub → (версия, ссылка на zip, что нового).
 
@@ -96,7 +103,7 @@ def _github_latest(src):
 def check():
     """Узнаёт последнюю версию по update.source. Возвращает state."""
     import requests
-    src = str(_cfg().get("source") or "").strip()
+    src = normalize_source(_cfg().get("source"))
     if not src:
         state.update(status="idle", error="не указано, откуда брать обновления")
         return state
@@ -107,7 +114,11 @@ def check():
         elif src.startswith("https://"):
             r = requests.get(src, timeout=20)
             r.raise_for_status()
-            j = r.json()
+            try:
+                j = r.json()
+            except ValueError:
+                raise RuntimeError("по этой ссылке не описание обновления, а обычная страница. "
+                                   "Впиши «владелец/репозиторий», например vadimzlatnyj-ui/content-farm") from None
             latest, url, notes = str(j.get("version", "")), str(j.get("url", "")), str(j.get("notes", ""))
             if not url.startswith("https://"):
                 raise RuntimeError("в описании обновления нет ссылки https:// на архив")

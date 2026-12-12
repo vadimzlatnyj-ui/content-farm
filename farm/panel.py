@@ -643,7 +643,7 @@ def api_update():
 @app.post("/api/update/settings")
 def api_update_settings(data: dict = Body(...)):
     src = str(data.get("source") or "").strip()
-    src = re.sub(r"^https://github\.com/([\w.-]+/[\w.-]+?)(\.git)?/?$", r"\1", src)  # ссылка на репозиторий → владелец/имя
+    src = updater.normalize_source(src)  # любая ссылка на github.com → владелец/имя
     if src and not (re.fullmatch(r"[\w.-]+/[\w.-]+", src) or src.startswith("https://")):
         raise HTTPException(400, "укажи «владелец/репозиторий» на GitHub или ссылку https://")
     store.set_override({"update": {"source": src, "auto": bool(data.get("auto"))}})
