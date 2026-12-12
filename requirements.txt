@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn>=0.29
+pyyaml>=6
+requests>=2.31
+numpy>=1.26
+pycairo>=1.25
+streamlink>=6.7
+faster-whisper>=1.0
+tzdata
+yt-dlp>=2024.1
+segno

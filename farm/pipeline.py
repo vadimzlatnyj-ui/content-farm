@@ -1,0 +1,425 @@
+"""Монтаж: берёт готовые куски стрима, находит моменты и собирает шортсы."""
+import glob
+import os
+import random
+import re
+import subprocess
+import threading
+import time
+import uuid
+
+from . import compose, highlights, store, zalip, zalipgen
+
+_pool_lock = threading.Lock()
+work_lock = threading.Lock()  # тяжёлая обработка (распознавание + сборка) — по одному файлу за раз
+status = {"montage": "ожидание", "pool": "", "current": ""}
+
+
+# ---------- залипалки ----------
+def pool_items(presets=None):
+    """Нарисованные залипалки; presets — только этих видов (по началу имени файла)."""
+    items = zalipgen.pool_files(only_allowed=False)
+    if presets:
+        items = [p for p in items if os.path.basename(p).split("_")[0] in presets]
+    return items
+
+
+def own_items():
+    """Свои залипалки: любые видео из assets/my_zalip (геймплей, паркур, слаймы и т.п.)."""
+    return [p for p in sorted(glob.glob(os.path.join(store.OWN_ZALIP, "*")))
+            if p.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"))]
+
+
+_dur_cache = {}
+
+
+def video_duration(path):
+    if path not in _dur_cache:
+        r = subprocess.run(["ffmpeg", "-i", path], capture_output=True, text=True, errors="ignore")
+        m = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", r.stderr)
+        _dur_cache[path] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+    return _dur_cache[path]
+
+
+def enabled_presets(cfg):
+    return zalipgen.enabled_kinds(cfg)
+
+
+def rebuild_pool():
+    """Удаляет автоматически нарисованные залипалки (кроме отрендеренных вручную) и рисует новые."""
+    with _pool_lock:
+        for p in zalipgen.pool_files(only_allowed=False):
+            if zalipgen.parse_pool_name(p)[1] != "man":
+                zalipgen._remove(p)
+    ensure_pool()
+
+
+def ensure_pool(cfg=None):
+    """Дорисовывает пул до zalip.pool_size: поровну по разрешённым пресетам и шаблонам."""
+    cfg = cfg or store.config()
+    z = cfg["zalip"]
+    with _pool_lock:
+        sources = zalipgen.pool_sources(cfg)
+        if z.get("source", "mix") == "own" or not sources:
+            status["pool"] = (f"свои: {len(own_items())} шт." if z.get("source", "mix") == "own"
+                              else "напряжённые — рисуются под каждый ролик")
+            return
+        size = int(z.get("pool_size", 8))
+        made = 0
+        while True:
+            have = zalipgen.pool_files(cfg)
+            if len(have) >= size:
+                break
+            counts = {}
+            for f in have:
+                counts[zalipgen.parse_pool_name(f)] = counts.get(zalipgen.parse_pool_name(f), 0) + 1
+            low = min(counts.get((p, t), 0) for p, t, _ in sources)
+            preset, tag, tparams = random.choice([s for s in sources if counts.get((s[0], s[1]), 0) == low])
+            if tparams is None:
+                params = chroma_params(zalip.randomize(preset, palettes=z.get("palettes")), cfg)
+            else:
+                params = zalip.jitter(preset, tparams) if z.get("vary", True) else dict(tparams)
+            status["pool"] = f"рисую залипалку {len(have) + 1}/{size}"
+            zalipgen.render_one(preset, params, tag, z.get("pool_seconds", 90))
+            made += 1
+            store.log("Залипалки", f"готова: {zalip.PRESET_NAMES[preset]}" + (" (шаблон)" if tparams else ""))
+        status["pool"] = f"{len(zalipgen.pool_files(cfg))} шт." + (f" + свои {len(own_items())}" if own_items() else "")
+
+
+_last_zalip = []
+
+# ---------- залипалки-хромакей: фото/видео в стенках ----------
+FILL_DIR = "assets/zalip_fill"
+_green_cache = {}
+
+
+def fill_files(cfg=None):
+    """Фото и видео для стенок залипалок-хромакеев (папка assets/zalip_fill)."""
+    from . import compose
+    cfg = cfg or store.config()
+    p = cfg["zalip"].get("fill") or FILL_DIR
+    p = p if os.path.isabs(p) else os.path.join(store.ROOT, p)
+    if os.path.isfile(p):
+        return [p]
+    if not os.path.isdir(p):
+        return []
+    ext = compose.FILL_IMAGE_EXT + compose.FILL_VIDEO_EXT
+    return sorted(os.path.join(p, n) for n in os.listdir(p) if n.lower().endswith(ext) and not n.startswith("."))
+
+
+def is_chroma(video):
+    """Залипалка-хромакей? Наши помечены в имени файла (_chroma), свои видео проверяем по кадрам."""
+    if "_chroma" in os.path.basename(video).lower():
+        return True
+    try:
+        key = (video, os.path.getmtime(video))
+    except OSError:
+        return False
+    if key in _green_cache:
+        return _green_cache[key]
+    import numpy as np
+    dur = video_duration(video) or 10
+    hits = 0
+    for f in (0.2, 0.5, 0.8):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{dur * f:.2f}", "-i", video, "-frames:v", "1",
+                            "-vf", "scale=160:144", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+        if len(r.stdout) != 160 * 144 * 3:
+            continue
+        a = np.frombuffer(r.stdout, np.uint8).reshape(-1, 3).astype(np.int16)
+        green = (a[:, 1] > 200) & (a[:, 0] < 60) & (a[:, 2] < 60)
+        hits += green.mean() > 0.01  # своё видео с зелёным экраном: хотя бы 1% кадра
+    _green_cache[key] = hits >= 2
+    return _green_cache[key]
+
+
+def pick_fill(video, cfg):
+    """Фото/видео для стенок, если залипалка — хромакей. Нет своих файлов — мягкий градиент."""
+    if not video or not is_chroma(video):
+        return None
+    fs = fill_files(cfg)
+    if fs:
+        return random.choice(fs)
+    store.log("Залипалки", "залипалка-хромакей, но нет фото/видео для стенок — пока градиент; "
+                          "добавь свои в генераторе залипалок")
+    return "gradient"
+
+
+def chroma_params(params, cfg):
+    """Случайные залипалки становятся хромакеем с вероятностью zalip.fill_chance (если есть фото/видео)."""
+    if params.get("palette") != "chroma" and fill_files(cfg) and \
+            random.random() < float(cfg["zalip"].get("fill_chance", 0)):
+        params = {**params, "palette": "chroma"}
+    return params
+
+
+def drama_zalip(duration, cfg, source):
+    """«Почти победа» ровно под длину ролика — для любого пресета: к середине шарики размножаются,
+    счёт почти добирает до цели, но в конце не хватает 1–2."""
+    preset, _tag, tparams = source
+    z = cfg["zalip"]
+    if tparams is None:
+        params = chroma_params(zalip.randomize(preset, palettes=z.get("palettes")), cfg)
+    else:
+        params = zalip.jitter(preset, tparams) if z.get("vary", True) else dict(tparams)
+    d = os.path.join(store.DATA, "tmp_zalip")
+    os.makedirs(d, exist_ok=True)
+    now = time.time()
+    for f in glob.glob(os.path.join(d, "*")):  # старые временные залипалки
+        try:
+            if now - os.path.getmtime(f) > 3 * 3600:
+                os.remove(f)
+        except OSError:
+            pass
+    name = os.path.join(d, f"{preset}_{uuid.uuid4().hex[:6]}" + ("_chroma" if params.get("palette") == "chroma" else ""))
+    status["current"] = (status.get("current") or "") + " · рисую залипалку"
+    zalip.render(name + ".mp4", preset, seconds=duration + 0.2, params=params,
+                 seed=random.randint(0, 10 ** 6), wav_path=name + ".wav", drama=True)
+    return name + ".mp4", 0.0, name + ".wav", False
+
+
+def pick_zalip(duration, cfg):
+    """(видео, с какой секунды, wav отскоков или None, зациклить?) — случайная залипалка,
+    по возможности не та, что была в последних роликах."""
+    src = cfg["zalip"].get("source", "mix")
+    drama = zalipgen.allowed_sources(cfg) if src != "own" and cfg["zalip"].get("drama", True) else []
+    if drama and random.random() < float(cfg["zalip"].get("drama_chance", 0.5)):
+        return drama_zalip(duration, cfg, random.choice(drama))
+    items = [] if src == "own" else zalipgen.pool_files(cfg)
+    own = own_items() if src in ("mix", "own") else []
+    if not items and not own:
+        ensure_pool(cfg)
+        items = zalipgen.pool_files(cfg) or pool_items()
+    if not items and not own:
+        raise RuntimeError("нет залипалок: включи хотя бы один вид или положи свои видео в assets\\my_zalip")
+    allv = items + own
+    fresh = [v for v in allv if v not in _last_zalip] or allv
+    v = random.choice(fresh)
+    _last_zalip.append(v)
+    del _last_zalip[:-max(1, len(allv) // 2)]
+    if v in own:
+        total = video_duration(v)
+        start = random.uniform(0, max(0, total - duration - 0.5)) if total > duration + 1 else 0.0
+        return v, start, None, total < duration + 0.5
+    total = video_duration(v) or float(cfg["zalip"].get("pool_seconds", 90))
+    if total < duration + 0.5:  # короткая залипалка — зацикливаем, звук отскоков не накладываем
+        return v, 0.0, None, True
+    start = random.uniform(0, max(0, total - duration - 0.5))
+    wav = v[:-4] + ".wav"
+    return v, start, wav if os.path.exists(wav) else None, False
+
+
+# ---------- монтаж ----------
+def ad_settings(cfg, force=False):
+    a = cfg.get("ad", {})
+    if not a.get("enabled") and not force:
+        return None
+    from . import ads
+    out = dict(a)
+    for k, default in (("image", "assets/ad_banners"), ("midroll", "assets/ad_midrolls")):
+        v = a.get(k)
+        if not ads.resolve(v) and ads.resolve(default):  # старый путь из config.yaml не найден — берём встроенные
+            v = default
+        if v and not os.path.isabs(v):
+            out[k] = os.path.join(store.ROOT, v)
+    return out
+
+
+def make_short(out, top_video, start, duration, title, subs, cfg, layout="split", ad=None, zalip_src=None):
+    """ad: True/False — реклама в этом ролике; None — как в настройках.
+    Реклама ставится по регламенту (ads.plan): баннер, мидролл со стоп-кадром или свой интервал."""
+    from . import ads
+    ad_cfg = ad_settings(cfg) if ad is None else (ad_settings(cfg, force=True) if ad else None)
+    if ad_cfg:  # из папки с несколькими баннерами / мидроллами берём по одному на ролик
+        ad_cfg = {**ad_cfg, "image": ads.pick(ad_cfg.get("image")), "midroll": ads.pick(ad_cfg.get("midroll"))}
+    pl = ads.plan(duration, ad_cfg)
+    ad_c = None
+    if pl["banner"]:
+        ad_c = {**ad_cfg, "_from": pl["banner"]["from"], "_to": pl["banner"]["to"]}
+    mid = pl["midroll"]
+    target = out[:-4] + ".base.mp4" if mid else out
+    if layout in ("full", "crop"):
+        compose.compose(target, None, top_video, top_start=start, duration=duration, title=title,
+                        subtitles=subs, ad=ad_c, family=cfg.get("font", "Arial"), layout=layout)
+    else:
+        zv, zs, zw, loop = zalip_src or pick_zalip(duration, cfg)
+        vol = float(cfg["zalip"].get("ping_volume", 0.15))
+        compose.compose(target, zv, top_video, top_start=start, duration=duration, title=title,
+                        subtitles=subs, ad=ad_c, bottom_start=zs, bottom_loop=loop,
+                        pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Arial"),
+                        bottom_fill=pick_fill(zv, cfg))
+    if mid:
+        try:
+            ads.insert_midroll(target, out, mid["at"], mid["file"], ad_cfg, layout_full=layout in ("full", "crop"))
+        finally:
+            if os.path.exists(target):
+                os.remove(target)
+    return out
+
+
+def safe_name(name):
+    bad = '<>:"/\\|?*'
+    out = "".join("_" if c in bad or ord(c) < 32 else c for c in str(name)).strip(" .")
+    return out[:60] or "video"
+
+
+def process_chunk(path, streamer, cfg=None):
+    """Кусок записанного стрима (или любой файл из командной строки)."""
+    cfg = cfg or store.config()
+    s_cfg = next((s for s in cfg.get("streamers", []) if s["channel"] == streamer), {})
+    from . import recorder
+    rec = store.state().get("recorders", {}).get(streamer, {})
+    meta = {"streamer": streamer, "author": rec.get("author") or streamer, "source_url": recorder.stream_url(s_cfg) if s_cfg else "",
+            "video_title": rec.get("title", "")}
+    return process_file(path, "stream", streamer, cfg=cfg, caption=s_cfg.get("caption", ""), meta=meta)
+
+
+def process_file(path, kind, name, cfg=None, episode="", caption="", job_id=None, layout=None, ad=None, meta=None):
+    """Находит моменты в файле и собирает шортсы. kind: stream / video / series.
+    layout / ad — настройки только для этого задания (None — как в общих настройках)."""
+    with work_lock:
+        return _process_file(path, kind, name, cfg or store.config(), episode, caption, job_id, layout, ad, meta)
+
+
+def base_meta(kind, name, episode, path):
+    """Что известно о ролике без интернета: сериал, сезон/серия, название видео."""
+    from . import describe
+    meta = {}
+    if kind == "series":
+        meta["series"] = name
+        meta["season"], meta["episode"] = describe.split_episode(episode)
+    elif kind == "stream":
+        meta["streamer"] = name
+    else:
+        meta["video_title"] = name or os.path.splitext(os.path.basename(path))[0]
+    return meta
+
+
+def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_override=None, ad=None, meta=None):
+    from . import describe
+    meta = {**base_meta(kind, name, episode, path), **{k: v for k, v in (meta or {}).items() if v}}
+    fname = os.path.basename(path)
+    status["current"] = fname
+    store.log("Монтаж", f"{name}: разбираю {fname}")
+    if kind == "stream":
+        layout = cfg["montage"].get("layout", "split")
+        kw = {}
+    else:
+        sc = cfg.get("sources", {}).get(kind, {})
+        layout = sc.get("layout", "full" if kind == "series" else "split")
+        kw = {"count": sc.get("clips_per_10min", 2), "window": 600, "max_total": int(sc.get("max_clips", 0) or 0),
+              "episode": episode}
+
+    def progress(stage, frac):
+        status["current"] = f"{fname}: {stage} {int(frac * 100)}%"
+        if job_id:
+            store.update_job(job_id, stage=stage, progress=round(frac * 100))
+
+    if layout_override:
+        layout = layout_override
+    moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress, **kw)
+    made = 0
+    group = safe_name(name)
+    for k, mo in enumerate(moments):
+        progress("собираю ролики", k / max(1, len(moments)))
+        cid = time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:4]
+        out_dir = os.path.join(store.CLIPS, group)
+        os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, f"short_{cid}.mp4")
+        d = mo["end"] - mo["start"]
+        subs = highlights.subtitle_lines(transcript, mo["start"], mo["end"]) if cfg["montage"].get("subtitles", True) else None
+        try:
+            make_short(out, path, mo["start"], d, mo.get("title", ""), subs, cfg, layout, ad)
+        except Exception as e:  # noqa: BLE001
+            store.log("Монтаж", f"ошибка сборки: {e}")
+            if os.path.exists(out):
+                os.remove(out)
+            continue
+        clip = {
+            "id": cid, "streamer": name, "kind": kind, "episode": episode,
+            "file": os.path.relpath(out, store.ROOT).replace("\\", "/"),
+            "title": mo.get("title") or "", "caption": caption,
+            "duration": round(video_duration(out) or d, 1), "source": fname, "start": round(mo["start"], 1),
+            "created": time.strftime("%Y-%m-%d %H:%M"),
+            "status": "queued" if cfg["publish"].get("enabled") else "ready",
+            "meta": dict(meta), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),
+        }
+        describe.refresh(clip, cfg)
+        store.add_clip(clip)
+        made += 1
+    store.log("Монтаж", f"{name}: из {fname} собрано роликов: {made}")
+    status["current"] = ""
+    return made
+
+
+def chunk_ready(path):
+    return time.time() - os.path.getmtime(path) > 40
+
+
+def montage_loop():
+    ensure_pool()
+    while True:
+        cfg = store.config()
+        if not cfg["montage"].get("enabled", True):
+            status["montage"] = "выключено"
+            time.sleep(10)
+            continue
+        status["montage"] = "ищет новые куски"
+        done = set(store.state()["chunks_done"])
+        todo = []
+        for s in cfg.get("streamers", []):
+            for p in sorted(glob.glob(os.path.join(store.RECORDS, s["channel"], "*.ts"))):
+                if os.path.basename(p) not in done and chunk_ready(p):
+                    todo.append((p, s["channel"]))
+        if not todo:
+            from . import sources
+            if sources.run_next(cfg):
+                continue
+            status["montage"] = "ждёт запись или видео"
+            time.sleep(10)
+            continue
+        p, ch = todo[0]
+        status["montage"] = "монтирует"
+        try:
+            process_chunk(p, ch, cfg)
+        except Exception as e:  # noqa: BLE001
+            store.log("Монтаж", f"не получилось обработать {os.path.basename(p)}: {e}")
+        with store._lock:
+            store.state()["chunks_done"].append(os.path.basename(p))
+            store.state()["chunks_done"] = store.state()["chunks_done"][-5000:]
+            store.save()
+
+
+# ---------- очистка ----------
+def cleanup(dry=False):
+    cfg = store.config()
+    c = cfg["cleanup"]
+    now = time.time()
+    done = set(store.state()["chunks_done"])
+    removed = []
+    for p in glob.glob(os.path.join(store.RECORDS, "*", "*.ts")):
+        if os.path.basename(p) in done and now - os.path.getmtime(p) > c.get("keep_records_hours", 12) * 3600:
+            removed.append(p)
+    days = c.get("delete_published_after_days", 3)
+    for cl in store.state()["clips"]:
+        if cl["status"] in ("published", "deleted") and cl.get("published_ts", now) < now - days * 86400:
+            fp = os.path.join(store.ROOT, cl["file"])
+            if os.path.exists(fp):
+                removed.append(fp)
+    if not dry:
+        for p in removed:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        if removed:
+            store.log("Очистка", f"удалено файлов: {len(removed)}")
+    return removed
+
+
+def cleanup_loop():
+    while True:
+        try:
+            cleanup()
+        except Exception as e:  # noqa: BLE001
+            store.log("Очистка", f"ошибка: {e}")
+        time.sleep(1800)

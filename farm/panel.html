@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#15121f"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg">
+<title>Контент-ферма</title>
+<style>
+:root{--bg:#15121f;--panel:#201b30;--line:#352d4d;--ink:#f1eefa;--mute:#a69fbd;--acc:#5ef2c6;--warn:#ffb14e;--bad:#ff6b8b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+.wrap{max-width:1300px;margin:0 auto;padding:18px}
+h1{font-size:26px;margin:0 0 4px}
+.sub{color:var(--mute);margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card h2{font-size:15px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:14px}
+.kv span:nth-child(odd){color:var(--mute)}
+.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;background:#2b3a3a;color:var(--acc);white-space:nowrap}
+.pill.off{background:#3a2b33;color:var(--bad)}
+.pill.warn{background:#3a332b;color:var(--warn)}
+button,select,input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:38px;padding:0 12px}
+button{cursor:pointer}button.main{background:var(--acc);color:#0d1f1a;border-color:var(--acc);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+label.f{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+label.f input,label.f select{width:100%}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.switch input{width:18px;height:18px;min-height:0;accent-color:var(--acc)}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 10px}
+.tabs button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+.clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.clip{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block}
+.clip .b{padding:10px;display:grid;gap:6px}
+.clip input{width:100%}
+.clip .meta{font-size:12px;color:var(--mute)}
+.clip .act{display:flex;gap:6px;flex-wrap:wrap}
+.clip .act button{min-height:32px;padding:0 9px;font-size:13px}
+[hidden]{display:none!important}
+.desc summary{cursor:pointer;font-size:13px;color:var(--acc);padding:2px 0}
+.desc summary .miss{color:#ffb454}
+.desc .dg{display:grid;gap:6px;margin-top:6px}
+.desc label{font-size:11px;color:var(--mute);display:grid;gap:2px}
+.desc input,.desc textarea{font-size:12px;padding:5px 7px;min-height:0}
+.desc input.empty{border-color:#ffb454}
+.desc textarea{width:100%;min-height:150px;resize:vertical;font-family:inherit;background:var(--bg,#0e0c16);color:inherit;border:1px solid var(--line);border-radius:8px;box-sizing:border-box}
+.err{color:var(--bad);font-size:12px}
+pre{background:#0d0b14;border:1px solid var(--line);border-radius:12px;padding:12px;max-height:280px;overflow:auto;font-size:12px;white-space:pre-wrap}
+.streamer{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.empty{color:var(--mute);padding:20px 0}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-top:12px}
+.qr{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.qr img{width:150px;height:150px;border-radius:10px;background:#fff}
+.qr a{color:var(--acc);word-break:break-all;font-size:17px;font-weight:600}
+.upbar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}
+.upbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+a.btn{display:inline-flex;align-items:center;min-height:32px;padding:0 9px;font-size:13px;border:1px solid var(--line);border-radius:10px;color:var(--ink);text-decoration:none}
+@media (max-width:640px){
+ .wrap{padding:12px 10px calc(12px + env(safe-area-inset-bottom))}
+ h1{font-size:22px}
+ .card{padding:13px;border-radius:14px}
+ .fields{grid-template-columns:1fr 1fr}
+ .clips{grid-template-columns:1fr 1fr;gap:8px}
+ button,select,input{min-height:44px}
+ .seg{flex-wrap:wrap}
+ .row>input{flex:1 1 100%}
+}
+.kbox{border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:8px;align-content:start}
+.kbox.on{border-color:var(--acc);box-shadow:0 0 0 2px #5ef2c622}
+.kbox h3{margin:0;font-size:15px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.kbox .row{margin-top:0}
+.kbox input[type=password],.kbox input[type=text]{flex:1}
+.kst{font-size:13px;color:var(--mute);min-height:1.2em;word-break:break-word;white-space:pre-line}
+.kst.ok{color:var(--acc)}.kst.bad{color:var(--bad)}.kst.warn{color:var(--warn)}
+.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button[aria-pressed=true]{background:var(--acc);color:#0d1f1a;border-color:var(--acc);font-weight:600}
+.adprev{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;margin-top:10px}
+.adprev img{max-width:220px;border-radius:12px;border:1px solid var(--line);background:#000}
+.ban{max-height:70px;max-width:220px;border-radius:8px;border:1px solid var(--line)}
+.adlist{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.adlist:empty{display:none}
+.adit{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px 6px;max-width:100%}
+.adit img{height:56px;max-width:90px;object-fit:contain;border-radius:6px;cursor:pointer;background:repeating-conic-gradient(#2a2440 0 25%,#1c1830 0 50%) 0 0/12px 12px}
+.adit span{font-size:12px;color:var(--mute);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adit button{padding:2px 8px;min-height:0}
+.adprev video{max-width:260px;border-radius:12px;border:1px solid var(--line);background:#000}
+.checks{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:13px}
+.checks li.ok{color:var(--acc)}.checks li.bad{color:#ffb454}
+.job{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:8px 0;border-bottom:1px solid var(--line);align-items:center}
+.job .meta{font-size:12px;color:var(--mute)}
+.job.sub{padding-left:14px;border-left:2px solid var(--line)}.job .vt{font-size:13px;color:var(--text,#ddd);opacity:.85}
+.bar{height:6px;background:var(--bg);border-radius:9px;overflow:hidden;grid-column:1/-1}
+.bar i{display:block;height:100%;background:var(--acc)}
+.job .act{display:flex;gap:6px}.job .act button{min-height:30px;padding:0 9px;font-size:13px}
+.hint{font-size:13px;color:var(--mute);margin:8px 0 0}
+.hint code{background:var(--bg);padding:1px 6px;border-radius:6px;color:var(--ink)}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(720px,94vw);padding:16px}
+dialog::backdrop{background:#0009}
+.fl{max-height:55vh;overflow:auto;display:grid;gap:2px;margin:10px 0}
+.fl button{text-align:left;min-height:34px;border-color:transparent;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl button:hover{border-color:var(--line)}
+.fl .file{color:var(--acc)}
+.kind{display:flex;gap:6px}.kind button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Контент-ферма</h1>
+  <p class="sub" id="sub">Загрузка…</p>
+
+  <div class="card" style="margin-bottom:14px" id="remCard"><h2>📱 Телефон и интернет <span class="pill off" id="pRem">выкл</span></h2>
+    <p class="hint" style="margin:0 0 8px">Управляй фермой с телефона: добавляй ссылки и плейлисты, загружай видео, смотри и скачивай готовые ролики. С этого компьютера вход без пароля, с остальных устройств — только по паролю.</p>
+    <div class="row" id="remPwRow"><input type="password" id="remPw" placeholder="Пароль для входа с телефона (от 6 символов)" autocomplete="new-password" style="flex:1" aria-label="Пароль"><button class="main" id="remPwSave">Сохранить пароль</button></div>
+    <div class="kst" id="remPwSt"></div>
+    <div class="keys">
+      <div class="kbox"><h3>По Wi‑Fi (дома)</h3>
+        <label class="switch"><input type="checkbox" id="remLan"> открыть доступ с телефона в той же сети</label>
+        <div id="remLanBox"></div>
+        <p class="hint" style="margin:0">Телефон и компьютер должны быть в одной сети Wi‑Fi. Если Windows спросит про брандмауэр — нажми «Разрешить» (частные сети).</p></div>
+      <div class="kbox"><h3>Из интернета (откуда угодно)</h3>
+        <div class="row"><button id="remTun">Включить доступ из интернета</button></div>
+        <div id="remTunBox"></div>
+        <p class="hint" style="margin:0">Через бесплатный туннель Cloudflare: программа сама скачает его (~30 МБ) и даст ссылку https://….trycloudflare.com. Ссылка меняется при каждом включении. Компьютер должен оставаться включённым.</p></div>
+      <div class="kbox"><h3>На сервере (хостинг)</h3>
+        <p class="hint" style="margin:0">Чтобы ферма работала круглосуточно без твоего компьютера, её можно запустить на VPS-сервере (Docker). Пошагово — в файле <code>СЕРВЕР.md</code> в архиве с исходниками. Обычный «веб-хостинг для сайтов» не подойдёт: нужен VPS.</p>
+        <div class="row" id="remOut" hidden><button id="remLogout">Выйти</button></div></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px" id="updCard"><h2>🔄 Обновление <span class="pill" id="pUpd">…</span></h2>
+    <p class="hint" style="margin:0 0 8px" id="updNow"></p>
+    <div class="keys">
+      <div class="kbox"><h3>Из архива (проще всего)</h3>
+        <p class="hint" style="margin:0">Скачал новый <code>ContentFarm_windows.zip</code> — выбери его здесь, распаковывать не нужно. Программа закроется, заменит себя и откроется снова. Настройки, ключи, ролики и залипалки останутся.</p>
+        <div class="row"><input type="file" id="updFile" accept=".zip" hidden><button class="main" id="updUp">Обновить из архива…</button></div></div>
+      <div class="kbox"><h3>Автоматически</h3>
+        <label class="f">Откуда брать новые версии<input id="updSrc" placeholder="владелец/репозиторий на GitHub или https://…/update.json"></label>
+        <label class="switch"><input type="checkbox" id="updAuto"> ставить сама (когда ничего не нарезается)</label>
+        <div class="row"><button id="updSave">Сохранить</button><button id="updCheck">Проверить сейчас</button><button class="main" id="updGo" hidden>Обновить</button></div>
+        <p class="hint" style="margin:0">Проверка раз в 6 часов. Новая версия — это релиз на GitHub с файлом ContentFarm_windows.zip (тег вида 2026.12.20).</p></div>
+    </div>
+    <div class="kst" id="updSt"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px"><h2>🔑 Ключи и нейросеть</h2>
+    <div class="row" style="margin-top:0;align-items:center"><span style="color:var(--mute);font-size:14px">Кто выбирает моменты и придумывает названия:</span>
+      <div class="seg" role="group" aria-label="Нейросеть"><button data-ai="claude">Claude</button><button data-ai="gemini">Gemini</button><button data-ai="cloud">OpenRouter и др.</button><button data-ai="local">Локальная</button><button data-ai="none">Без нейросети (по громкости)</button></div></div>
+    <div class="keys">
+      <div class="kbox" data-kb="claude"><h3>Claude <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener" style="font-size:13px;color:var(--acc)">где взять ключ ↗</a></h3>
+        <div class="row"><input type="password" id="k_claude" placeholder="Вставь ключ: sk-ant-…" autocomplete="off" aria-label="Ключ Claude"><button class="main" data-ksave="claude">Сохранить</button></div>
+        <div class="row"><button data-ktest="claude">Проверить</button><button data-kmodels="claude">Список моделей</button><button data-kdel="claude">Удалить ключ</button></div>
+        <label class="f">Модель<input data-s="montage.claude_model" list="ml_claude" placeholder="claude-sonnet-5-5"><datalist id="ml_claude"></datalist></label>
+        <div class="kst" id="ks_claude"></div></div>
+      <div class="kbox" data-kb="gemini"><h3>Gemini <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:13px;color:var(--acc)">где взять ключ ↗</a></h3>
+        <div class="row"><input type="password" id="k_gemini" placeholder="Вставь ключ: AIza…" autocomplete="off" aria-label="Ключ Gemini"><button class="main" data-ksave="gemini">Сохранить</button></div>
+        <div class="row"><button data-ktest="gemini">Проверить</button><button data-kmodels="gemini">Список моделей</button><button data-kdel="gemini">Удалить ключ</button></div>
+        <label class="f">Модель<input data-s="montage.gemini_model" list="ml_gemini" placeholder="gemini-2.5-flash"><datalist id="ml_gemini"></datalist></label>
+        <div class="kst" id="ks_gemini"></div></div>
+      <div class="kbox" data-kb="cloud"><h3>OpenRouter и другие сервисы <a id="cloudLink" href="https://openrouter.ai/keys" target="_blank" rel="noopener" style="font-size:13px;color:var(--acc)">где взять ключ ↗</a></h3>
+        <label class="f">Сервис<select id="cloudSvc" aria-label="Облачный сервис"></select></label>
+        <label class="f" id="cloudUrlBox" hidden>Адрес (…/v1)<input data-s="montage.cloud_url" placeholder="https://example.com/v1" aria-label="Адрес сервиса"></label>
+        <div class="row"><input type="password" id="k_cloud" placeholder="Вставь ключ сервиса" autocomplete="off" aria-label="Ключ сервиса"><button class="main" data-ksave="cloud">Сохранить</button></div>
+        <div class="row"><button data-ktest="cloud">Проверить</button><button data-kmodels="cloud">Список моделей</button><button data-kdel="cloud">Удалить ключ</button></div>
+        <label class="f">Модель<input data-s="montage.cloud_model" list="ml_cloud" id="cloudModel" aria-label="Модель"><datalist id="ml_cloud"></datalist></label>
+        <div class="kst" id="ks_cloud"></div>
+        <p class="hint" style="margin:0" id="cloudHint"></p>
+        <p class="hint" style="margin:0" id="cloudSaved"></p></div>
+      <div class="kbox" data-kb="local"><h3>Локальная нейросеть <a href="https://lmstudio.ai/download" target="_blank" rel="noopener" style="font-size:13px;color:var(--acc)">скачать LM Studio ↗</a></h3>
+        <label class="f">Адрес сервера<input data-s="montage.local_url" placeholder="http://localhost:1234/v1 (LM Studio)" aria-label="Адрес локальной нейросети"></label>
+        <div class="row"><button data-lurl="http://localhost:1234/v1">LM Studio</button><button data-lurl="http://localhost:11434/v1">Ollama</button><button data-lurl="http://localhost:8080/v1">llama.cpp</button></div>
+        <div class="row"><input type="password" id="k_local" placeholder="Ключ (обычно не нужен)" autocomplete="off" aria-label="Ключ локальной нейросети"><button class="main" data-ksave="local">Сохранить</button></div>
+        <div class="row"><button data-ktest="local">Проверить</button><button data-kmodels="local">Список моделей</button><button data-kdel="local">Удалить ключ</button></div>
+        <label class="f">Модель<input data-s="montage.local_model" list="ml_local" placeholder="пусто — загруженная в LM Studio модель"><datalist id="ml_local"></datalist></label>
+        <div class="kst" id="ks_local"></div>
+        <p class="hint" style="margin:0"><b>LM Studio:</b> 1) скачай модель через поиск (значок лупы), для русского хороши Qwen3 8B, Gemma 3 12B, Qwen2.5 7B Instruct; 2) вкладка <b>Developer</b> → включи сервер (Status: Running); 3) загрузи модель («Select a model to load»), Context Length — 8192 или больше; 4) здесь нажми <b>LM Studio</b> → «Проверить». Ферма сама найдёт загруженную модель. Работает без интернета и без оплаты. Подходят и Ollama, llama.cpp, Jan.</p></div>
+      <div class="kbox" data-kb="blotato"><h3>Blotato <span style="font-size:12px;color:var(--mute);font-weight:400">автопостинг в TikTok и YouTube</span></h3>
+        <div class="row"><input type="password" id="k_blotato" placeholder="Ключ Blotato (необязательно)" autocomplete="off" aria-label="Ключ Blotato"><button class="main" data-ksave="blotato">Сохранить</button></div>
+        <div class="row"><button data-kdel="blotato">Удалить ключ</button></div>
+        <div class="kst" id="ks_blotato"></div>
+        <p class="hint" style="margin:0">Нужен только если ролики должны выкладываться сами. Иначе они складываются в папку ready_to_upload.</p></div>
+    </div>
+    <p class="hint">Ключи хранятся только у тебя на компьютере, в файле <code>.env</code> рядом с программой. Перезапуск не нужен.</p>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h2>Стримеры <span class="pill" id="pStreamers"></span></h2>
+      <div id="streamers"></div>
+      <div class="row"><input id="newCh" placeholder="Ссылка на канал: twitch.tv/ник" style="flex:1" aria-label="Ссылка на канал"><button class="main" id="addCh">Добавить</button></div>
+      <div class="err" id="chErr"></div>
+      <p class="hint" style="margin-top:6px">Вставь ссылку на Twitch-канал (можно просто ник). Работают и ссылки Kick и YouTube Live.</p>
+    </div>
+    <div class="card"><h2>1 Запись <label class="switch"><input type="checkbox" data-t="record.enabled"> вкл</label></h2>
+      <div class="kv" id="kvRec"></div></div>
+    <div class="card"><h2>2 Монтаж <label class="switch"><input type="checkbox" data-t="montage.enabled"> вкл</label></h2>
+      <div class="kv" id="kvMon"></div>
+      <div class="row"><a href="/api/example" target="_blank"><button>Пример ролика</button></a></div></div>
+    <div class="card"><h2>3 Публикация <label class="switch"><input type="checkbox" data-t="publish.enabled"> вкл</label></h2>
+      <div class="kv" id="kvPub"></div>
+      <div class="row"><button id="qAll">Все готовые → в очередь</button><button id="acc">Аккаунты Blotato</button></div>
+      <pre id="accOut" hidden></pre></div>
+    <div class="card"><h2>4 Очистка <span class="pill" id="pFree"></span></h2>
+      <div class="kv" id="kvCl"></div>
+      <div class="row"><button id="dry">Проверка (что удалится)</button><button id="clean">Удалить сейчас</button></div>
+      <pre id="cleanOut" hidden></pre></div>
+  </div>
+
+  <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
+    <div class="card"><h2>Нарезать видео или сериал <span class="pill" id="pJobs"></span></h2>
+      <div class="kind" role="group" aria-label="Что нарезаем"><button data-kind="video" aria-pressed="true">Видео</button><button data-kind="series" aria-pressed="false">Сериал</button></div>
+      <div class="row"><input id="jTarget" placeholder="Файл, папка или ссылка: видео, плейлист или канал (YouTube, VK, Rutube…)" style="flex:1" aria-label="Файл, папка или ссылка"><button id="jBrowse">Обзор…</button></div>
+      <div class="row"><input id="jName" placeholder="Название (необязательно)" style="flex:1" aria-label="Название"></div>
+      <div class="row"><input id="jAuthor" placeholder="Автор / канал оригинала (если знаешь)" style="flex:1" aria-label="Автор оригинала"><input id="jSeason" placeholder="Сезон" style="width:90px" aria-label="Сезон" hidden></div>
+      <div class="row"><select id="jLayout" aria-label="Вид роликов" style="flex:1 1 220px"><option value="">Вид: как в настройках</option><option value="split">С залипалкой снизу</option><option value="full">Без залипалки · размытый фон</option><option value="crop">Без залипалки · обрезка по центру</option></select>
+        <label class="switch"><input type="checkbox" id="jAd"> с рекламой</label>
+        <label class="switch" title="Ссылка на плейлист или канал — нарезать все его видео"><input type="checkbox" id="jPl" checked> весь плейлист</label>
+        <button class="main" id="jAdd">Нарезать</button></div>
+      <div class="row"><input type="file" id="upFile" accept="video/*,.mkv,.ts" multiple hidden><button id="upBtn">📤 Загрузить видео с телефона / компьютера…</button></div>
+      <div class="upbar" id="upBar" hidden><i></i></div><div class="hint" id="upMsg"></div>
+      <p class="hint" id="jHint"></p>
+      <p class="hint">Или просто положи файлы в <code>inbox\videos</code>, а серии — в <code>inbox\series\Название сериала</code>: ферма подхватит их сама. <button id="openInbox" style="min-height:30px">Открыть папку inbox</button></p>
+      <div class="err" id="jErr"></div>
+    </div>
+    <div class="card"><h2>Задания <button id="jClear" style="min-height:30px;font-size:13px">Убрать завершённые</button></h2>
+      <div id="jobs"></div></div>
+    <div class="card"><h2>Как нарезать</h2>
+      <div class="fields">
+        <label class="f">Стримы: вид<select data-s="montage.layout"><option value="split">С залипалкой снизу</option><option value="full">Без залипалки · размытый фон</option><option value="crop">Без залипалки · обрезка по центру</option></select></label>
+        <label class="f">Видео: вид<select data-s="sources.video.layout"><option value="split">С залипалкой снизу</option><option value="full">Без залипалки · размытый фон</option><option value="crop">Без залипалки · обрезка по центру</option></select></label>
+        <label class="f">Видео: моментов на 10 мин<input type="number" min="1" max="10" data-s="sources.video.clips_per_10min"></label>
+        <label class="f">Видео: максимум с файла<input type="number" min="0" data-s="sources.video.max_clips"></label>
+        <label class="f">Из плейлиста брать видео (0 — все)<input type="number" min="0" data-s="sources.playlist_max"></label>
+        <label class="f">Сериал: вид<select data-s="sources.series.layout"><option value="split">С залипалкой снизу</option><option value="full">Без залипалки · размытый фон</option><option value="crop">Без залипалки · обрезка по центру</option></select></label>
+        <label class="f">Сериал: моментов на 10 мин<input type="number" min="1" max="10" data-s="sources.series.clips_per_10min"></label>
+        <label class="f">Сериал: максимум с серии<input type="number" min="0" data-s="sources.series.max_clips"></label>
+        <label class="f">Сериал: подпись<input data-s="sources.series.caption" placeholder="{name} {episode}"></label>
+        <label class="f">Длина ролика от, с<input type="number" min="5" data-s="montage.clip_min"></label>
+        <label class="f">до, с<input type="number" min="10" data-s="montage.clip_max"></label>
+        <label class="f">Хэштеги стримов<input data-s="describe.hashtags.stream" placeholder="#стрим #twitch"></label>
+        <label class="f">Хэштеги видео<input data-s="describe.hashtags.video" placeholder="#shorts"></label>
+        <label class="f">Хэштеги сериалов<input data-s="describe.hashtags.series" placeholder="#сериал"></label>
+        <label class="f">Хэштегов максимум<input type="number" min="1" max="30" data-s="describe.max_tags"></label>
+        <label class="f">Язык речи<select data-s="montage.language"><option value="ru">русский</option><option value="en">английский</option><option value="uk">украинский</option><option value="auto">определить сам</option></select></label>
+      </div></div>
+  </div>
+
+  <div class="grid" style="margin-top:14px">
+    <div class="card"><h2>Залипалки <span class="pill" id="pZal"></span></h2>
+      <p class="hint" style="margin:0 0 10px">15 пресетов (среди них напряжённый «Почти победа») с кучей настроек, живой предпросмотр и свои шаблоны — в <a href="/zalip" style="color:var(--acc)">генераторе залипалок</a>.</p>
+      <div class="fields">
+        <label class="f">Откуда брать<select data-s="zalip.source"><option value="mix">Нарисованные + свои</option><option value="generated">Только нарисованные</option><option value="own">Только свои видео</option></select></label>
+        <label class="f">Сколько нарисовать<input type="number" min="1" max="40" data-s="zalip.pool_size"></label>
+        <label class="f">Громкость отскоков<input type="number" min="0" max="1" step="0.05" data-s="zalip.ping_volume"></label>
+        <label class="f">«Почти победа» во всех залипалках<select data-s="zalip.drama"><option value="true">Включена</option><option value="false">Выключена</option></select></label>
+        <label class="f">Доля роликов с ней (0–1)<input type="number" min="0" max="1" step="0.1" data-s="zalip.drama_chance"></label>
+      </div>
+      <p class="hint" id="zalKinds"></p>
+      <p class="hint">Каждый ролик берёт случайную залипалку и старается не повторять предыдущие. Свои залипалки — любые видео (геймплей, паркур, слаймы) в папке <code>assets\my_zalip</code>: <span id="zalOwn"></span></p>
+      <div class="row"><a href="/zalip"><button class="main">🎛 Генератор залипалок</button></a><button id="zalRebuild">Нарисовать новые</button><button id="zalOpen">Открыть папку своих залипалок</button></div>
+      <div class="hint" id="zalMsg"></div>
+    </div>
+  </div>
+
+  <dialog id="dlg"><h2 style="font-size:15px;margin:0">Выбор файла или папки</h2>
+    <div class="meta" id="dlgPath" style="font-size:13px;color:var(--mute);margin-top:6px;word-break:break-all"></div>
+    <div class="fl" id="dlgList"></div>
+    <div class="row" style="justify-content:flex-end"><button id="dlgPick">Выбрать эту папку целиком</button><button id="dlgClose">Закрыть</button></div>
+  </dialog>
+
+  <div class="grid" style="margin-top:14px">
+    <div class="card"><h2>Реклама в ролике <label class="switch"><input type="checkbox" data-t="ad.enabled"> вкл</label></h2>
+      <div class="fields">
+        <label class="f">Формат<select data-s="ad.mode"><option value="banner">Стандартный баннер — весь ролик</option><option value="midroll">Баннер с озвучкой (мидролл, стоп-кадр)</option><option value="slot">Свой интервал (с N-й секунды)</option><option value="constant" hidden>Баннер весь ролик</option></select></label>
+        <label class="f" data-adm="midroll">Секунда мидролла<input data-s="ad.midroll_at" placeholder="auto — по регламенту"></label>
+        <label class="f" data-adm="midroll">С 30-й секунды<select data-s="ad.banner_after_30"><option value="true">+ стандартный баннер до конца</option><option value="false">без баннера</option></select></label>
+        <label class="f" data-adm="slot">С секунды<input type="number" min="0" data-s="ad.start"></label>
+        <label class="f" data-adm="slot">Длится, сек<input type="number" min="1" data-s="ad.duration"></label>
+        <label class="f" data-adm="slot">Надпись<input data-s="ad.label"></label>
+        <label class="f">Где баннер<select data-s="ad.position"><option value="rules">Как в регламенте (чуть выше центра)</option><option value="center">Ровно по центру кадра</option><option value="top">Сверху</option><option value="bottom">Снизу</option><option value="custom">Своя высота</option></select></label>
+        <label class="f">Ширина, px<input type="number" min="200" max="1080" step="10" data-s="ad.width"></label>
+        <label class="f" id="adY">Своя высота, px<input type="number" min="0" max="1800" data-s="ad.y"></label>
+        <label class="f">Убрать фон у видео<select data-s="ad.chroma"><option value="auto">Сам (по цвету фона)</option><option value="none">Не убирать</option><option value="green">Зелёный (хромакей)</option><option value="blue">Синий</option><option value="black">Чёрный</option><option value="white">Белый</option></select></label>
+      </div>
+      <div class="row"><input type="file" id="adFile" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adUp">Добавить баннер…</button><span class="hint" id="adBanTxt" style="margin:0"></span></div>
+      <div class="adlist" id="adBanList"></div>
+      <div class="row" data-adm="midroll"><input type="file" id="adMidFile" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adMidUp">Добавить мидролл (видео со звуком)…</button><span class="hint" id="adMidTxt" style="margin:0">Можно несколько — в каждый ролик берётся случайный.</span></div>
+      <div class="adlist" id="adMidList" data-adm="midroll"></div>
+      <ul class="checks" id="adChecks"></ul>
+      <div class="row"><button id="adPrev">👁 Кадр</button><select id="adPrevW" aria-label="Что показать"><option value="banner">баннер</option><option value="midroll" data-adm="midroll">во время мидролла</option></select><select id="adPrevL" aria-label="Вид для предпросмотра"><option value="split">с залипалкой</option><option value="full">без залипалки</option></select>
+        <button id="adTest">▶ Тестовый ролик</button><span class="hint" id="adMsg" style="margin:0"></span></div>
+      <div class="adprev"><img id="adPrevImg" alt="Предпросмотр рекламы" hidden><video id="adTestVid" controls playsinline hidden></video></div>
+    </div>
+    <div class="card"><h2>Расписание публикаций</h2>
+      <div class="fields">
+        <label class="f">Куда<select data-s="publish.service"><option value="folder">В папку ready_to_upload</option><option value="blotato">Blotato (TikTok + YouTube)</option></select></label>
+        <label class="f">Роликов в день<input type="number" min="1" data-s="publish.per_day"></label>
+        <label class="f">С часа<input type="number" min="0" max="23" data-s="publish.hours_from"></label>
+        <label class="f">До часа<input type="number" min="1" max="24" data-s="publish.hours_to"></label>
+        <label class="f">TikTok id<input data-s="publish.tiktok_account_id"></label>
+        <label class="f">YouTube id<input data-s="publish.youtube_account_id"></label>
+      </div></div>
+  </div>
+
+  <div class="tabs" id="tabs"></div>
+  <div class="clips" id="clips"></div>
+
+  <h2 style="font-size:15px;margin-top:24px">Лог</h2>
+  <pre id="log"></pre>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ST={ready:'готов',queued:'в очереди',published:'вышел',hold:'отложен',failed:'ошибка',deleted:'удалён'};
+let S=null,tab='all',kindF='all',jKind='video',edited=new Set();
+const KN={stream:'стрим',video:'видео',series:'сериал'};
+const JS={queued:'в очереди',working:'в работе',done:'готово',error:'ошибка',cancelled:'отменено'};
+const get=(o,p)=>p.split('.').reduce((a,k)=>a?.[k],o);
+async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
+function patchOf(path,val){const ks=path.split('.'),o={};let c=o;ks.slice(0,-1).forEach(k=>c=c[k]={});c[ks.at(-1)]=val;return o}
+function kv(el,rows){el.innerHTML=rows.map(([a,b])=>`<span>${esc(a)}</span><span>${esc(b)}</span>`).join('')}
+function render(){
+ const c=S.config,cnt=S.counts;
+ $('sub').textContent=`Готово ${cnt.ready||0} · в очереди ${cnt.queued||0} · вышло ${cnt.published||0} · нейросеть: ${S.ai?(AIN[S.ai]||S.ai)+(S.keys[S.ai]?'':' (нет ключа!)'):'нет, по громкости'}`;
+ $('pStreamers').textContent=(c.streamers||[]).length;
+ $('streamers').innerHTML=(c.streamers||[]).map((s,i)=>{const r=S.recorders[s.channel]||{};return `<div class="streamer"><div><b>${esc(s.channel)}</b> <a href="${esc(s.url||'https://twitch.tv/'+s.channel)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--mute)">${esc((s.url||'twitch.tv/'+s.channel).replace(/^https?:\/\/(www\.)?/,''))}</a><div class="meta" style="font-size:12px;color:var(--mute)">${esc(r.status||'—')}${r.since&&r.status==='запись'?' с '+esc(r.since):''}</div></div><button data-del="${i}">Убрать</button></div>`}).join('')||'<div class="empty">Добавь стримера</div>';
+ kv($('kvRec'),[['качество',c.record.quality],['кусок',c.record.chunk_minutes+' мин'],['идёт запись',Object.values(S.recorders).filter(r=>r.status==='запись').length]]);
+ kv($('kvMon'),[['статус',S.montage.montage],['сейчас',S.montage.current||'—'],['моменты выбирает',S.ai?(S.keys[S.ai]?(AIN[S.ai]||S.ai):'громкость (нет ключа)'):'громкость'],['длина',c.montage.clip_min+'–'+c.montage.clip_max+' с'],['залипалки',S.montage.pool||'—']]);
+ kv($('kvPub'),[['статус',S.publish.publish||'—'],['следующий пост',S.publish.next||'—'],['последний вышел',S.publish.last||'—'],['куда',c.publish.service==='blotato'?'Blotato':'папка'],['расписание',`${c.publish.per_day} в день · ${c.publish.hours_from}–${c.publish.hours_to}`]]);
+ $('pFree').textContent=`свободно ${S.free_gb} ГБ`;$('pFree').className='pill'+(S.free_gb<c.cleanup.min_free_gb?' off':'');
+ kv($('kvCl'),[['сырые куски хранятся',c.cleanup.keep_records_hours+' ч'],['вышедшие ролики',c.cleanup.delete_published_after_days+' дн'],['пауза записи при',c.cleanup.min_free_gb+' ГБ']]);
+ document.querySelectorAll('[data-t]').forEach(el=>el.checked=!!get(c,el.dataset.t));
+ $('adY').hidden=(c.ad.position||'center')!=='custom';
+ const am=(c.ad.mode==='constant'?'banner':c.ad.mode)||'banner';document.querySelectorAll('[data-adm]').forEach(el=>el.hidden=el.dataset.adm!==am);
+ const ak=JSON.stringify(c.ad);if(ak!==adKey){adKey=ak;loadAdChecks()}
+ document.querySelectorAll('[data-s]').forEach(el=>{if(!edited.has(el.dataset.s)&&document.activeElement!==el){const v=get(c,el.dataset.s);if(v===undefined&&el.tagName==='SELECT')el.selectedIndex=0;else el.value=v??''}});
+ const tabs=[['all','Все'],['ready','Готовые'],['queued','В очереди'],['published','Вышли'],['hold','Отложены'],['failed','Ошибки']];
+ const kinds=[['all','Все источники'],['stream','Стримы'],['video','Видео'],['series','Сериалы']];
+ $('tabs').innerHTML=tabs.map(([k,n])=>`<button data-tab="${k}" aria-pressed="${tab===k}">${n} ${k==='all'?'':(cnt[k]||0)}</button>`).join('')+'<span style="flex:1"></span>'+kinds.map(([k,n])=>`<button data-kf="${k}" aria-pressed="${kindF===k}">${n}</button>`).join('');
+ renderClips();
+ $('log').textContent=S.log.join('\n');
+ renderJobs();
+ if(!adInit){$('jAd').checked=!!c.ad.enabled;adInit=true}
+}
+function renderJobs(){
+ const J0=S.jobs||[],ids=new Set(J0.map(j=>j.id)),J=[];  // серии плейлиста — сразу под плейлистом, по порядку
+ J0.forEach(j=>{if(j.parent&&ids.has(j.parent))return;J.push(j);if(j.is_playlist)J.push(...J0.filter(x=>x.parent===j.id).reverse())});
+ const act=J.filter(j=>j.status==='queued'||j.status==='working').length;
+ $('pJobs').textContent=act?`в работе ${act}`:'очередь пуста';
+ $('jHint').textContent=jKind==='series'?'Сериал: можно выбрать папку со всеми сериями (и сезонами), одну серию или ссылку на плейлист (каждая серия станет отдельным заданием). Название сериала попадёт в описание и поможет нейросети.':'Видео: файл, папка с несколькими видео, ссылка на ролик, плейлист или канал YouTube (каждое видео станет отдельным заданием). Длинное видео делится на куски по 10 минут, в каждом ищутся лучшие моменты.';
+ $('jobs').innerHTML=J.length?J.slice(0,80).map(j=>{const m=j.meta||{},vt=m.video_title&&m.video_title!==j.name?m.video_title:'';
+  const title=j.name||vt||(j.resolving?'Читаю ссылку…':j.url)||'';const kids=j.is_playlist?J.filter(x=>x.parent===j.id&&(x.status==='queued'||x.status==='working')).length:0;
+  return `<div class="job${j.parent?' sub':''}"><div><b>${esc(title)}</b>${j.episode?' · '+esc(j.episode):''}${vt&&j.name?`<div class="vt">${esc(vt)}</div>`:''}
+  <div class="meta">${j.is_playlist?'Плейлист':esc(KN[j.kind]||j.kind)}${j.playlist&&j.playlist!==j.name?' · из «'+esc(j.playlist)+'»':''}${m.author?' · '+esc(m.author):''} · ${esc(JS[j.status]||j.status)}${j.status==='working'||j.resolving||j.is_playlist||j.status==='cancelled'?' · '+esc(j.stage)+(j.status==='working'?' '+esc(j.progress)+'%':''):''}${j.status==='done'&&!j.is_playlist?' · роликов: '+esc(j.clips):''}</div>
+  ${j.error?`<div class="err">${esc(j.error)}</div>`:''}</div>
+  <div class="act">${j.status==='error'||j.status==='cancelled'||(j.status==='done'&&!j.is_playlist)?`<button data-j="retry" data-id="${esc(j.id)}">Ещё раз</button>`:''}${kids?`<button data-j="cancel_playlist" data-id="${esc(j.id)}">Отменить весь плейлист (${kids})</button>`:''}${j.status==='working'?(j.cancel?'':`<button data-j="cancel" data-id="${esc(j.id)}">Отменить</button>`):j.status==='queued'?`<button data-j="cancel" data-id="${esc(j.id)}">Отменить</button>`:`<button data-j="delete" data-id="${esc(j.id)}">Убрать</button>`}</div>
+  ${j.status==='working'?`<div class="bar"><i style="width:${+j.progress||0}%"></i></div>`:''}</div>`}).join(''):'<div class="empty">Добавь видео или сериал слева</div>';
+}
+let clipKey='';const openDesc=new Set();
+const clipList=()=>S.clips.filter(x=>x.status!=='deleted'&&(tab==='all'||x.status===tab)&&(kindF==='all'||(x.kind||'stream')===kindF)).slice(0,60);
+const keyOf=list=>tab+kindF+list.map(x=>x.id+x.status+x.title+(x.description||'')).join();
+const missN=d=>(String(d||'').match(/\[впиши: [^\]]*\]/g)||[]).length;
+function descBox(x){const k=x.kind||'stream',m=x.meta||{},F=(S.desc_fields||{})[k]||[],n=missN(x.description);
+ return `<details class="desc" data-did="${esc(x.id)}" ${openDesc.has(x.id)?'open':''}><summary>📝 Описание и хэштеги ${n?`<span class="miss">· пропусков: ${n}</span>`:'✓'}</summary><div class="dg">
+  ${F.map(([f,l])=>`<label>${esc(l)}<input data-mf="${esc(f)}" data-id="${esc(x.id)}" value="${esc(m[f]||'')}" class="${m[f]?'':'empty'}" placeholder="не найдено — впиши сам"></label>`).join('')}
+  <label>О чём момент<input data-about="${esc(x.id)}" value="${esc(x.about||'')}" placeholder="одно предложение (необязательно)"></label>
+  <label>Хэштеги<input data-tags="${esc(x.id)}" value="${esc(x.hashtags||'')}"></label>
+  <label>Готовый текст (можно править)<textarea data-desc="${esc(x.id)}">${esc(x.description||'')}</textarea></label>
+  <div class="act"><button data-copy="${esc(x.id)}">Копировать</button><button data-a="redesc" data-id="${esc(x.id)}">Собрать заново</button></div>
+  <div class="meta">Сохранено рядом с роликом: ${esc(String(x.file||'').replace(/\.mp4$/,'.txt'))}. Никуда не выкладывается.</div></div></details>`}
+function applyClip(id,c){const x=S.clips.find(y=>y.id===id);if(!x||!c)return;Object.assign(x,c);
+ const box=document.querySelector(`[data-did="${CSS.escape(id)}"]`);if(box){const t=box.querySelector('[data-desc]');if(t&&document.activeElement!==t)t.value=c.description||'';
+  const h=box.querySelector('[data-tags]');if(h&&document.activeElement!==h)h.value=c.hashtags||'';
+  box.querySelectorAll('[data-mf]').forEach(i=>i.classList.toggle('empty',!i.value.trim()));
+  const n=missN(c.description);box.querySelector('summary').innerHTML='📝 Описание и хэштеги '+(n?`<span class="miss">· пропусков: ${n}</span>`:'✓')}
+ clipKey=keyOf(clipList())}
+function renderClips(){
+ const list=clipList();
+ const key=keyOf(list);if(key===clipKey)return;clipKey=key;
+ $('clips').innerHTML=list.length?list.map(x=>`<div class="clip"><video src="/${esc(x.file)}" preload="metadata" controls playsinline></video><div class="b">
+  <input value="${esc(x.title)}" data-title="${esc(x.id)}" aria-label="Название" placeholder="Название (впиши)">
+  <div class="meta">${esc(KN[x.kind||'stream'])}: ${esc(x.streamer)}${x.episode?' '+esc(x.episode):''} · ${esc(x.duration)} с · ${esc(x.created)} · <b>${esc(ST[x.status]||x.status)}</b>${x.published?' '+esc(x.published):''}</div>
+  ${x.error?`<div class="err">${esc(x.error)}</div>`:''}
+  ${descBox(x)}
+  <div class="act"><a class="btn" href="/${esc(x.file)}" download>⬇ Скачать</a><button data-a="publish" data-id="${esc(x.id)}">Опубликовать сейчас</button><button data-a="queue" data-id="${esc(x.id)}">В очередь</button><button data-a="hold" data-id="${esc(x.id)}">Отложить</button><button data-a="delete" data-id="${esc(x.id)}">Удалить</button></div>
+ </div></div>`).join(''):'<div class="empty">Роликов пока нет. Они появятся, когда стример выйдет в эфир или когда нарежется добавленное видео.</div>';
+}
+async function load(){try{S=await (await fetch('/api/status')).json();render()}catch(e){$('sub').textContent='Нет связи с фермой — запущена ли программа ContentFarm?'}}
+document.addEventListener('change',async e=>{const t=e.target;
+ if(t.dataset.t){await post('/api/settings',patchOf(t.dataset.t,t.checked));load()}
+ if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;edited.delete(t.dataset.s);await post('/api/settings',patchOf(t.dataset.s,v));load()}
+ if(t.dataset.title){await post(`/api/clip/${t.dataset.title}/title`,{title:t.value});load()}
+ if(t.dataset.mf){const r=await post(`/api/clip/${t.dataset.id}/meta`,{meta:{[t.dataset.mf]:t.value}});applyClip(t.dataset.id,r.clip)}
+ if(t.dataset.about){const r=await post(`/api/clip/${t.dataset.about}/meta`,{about:t.value});applyClip(t.dataset.about,r.clip)}
+ if(t.dataset.tags){const r=await post(`/api/clip/${t.dataset.tags}/hashtags`,{hashtags:t.value});applyClip(t.dataset.tags,r.clip)}
+ if(t.dataset.desc){const r=await post(`/api/clip/${t.dataset.desc}/desc`,{description:t.value});applyClip(t.dataset.desc,r.clip)}});
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.did){d.open?openDesc.add(d.dataset.did):openDesc.delete(d.dataset.did)}},true);
+document.addEventListener('input',e=>{if(e.target.dataset.s)edited.add(e.target.dataset.s)});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;clipKey='';render()}
+ if(b.dataset.kf){kindF=b.dataset.kf;clipKey='';render()}
+ if(b.dataset.kind){jKind=b.dataset.kind;document.querySelectorAll('[data-kind]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('jSeason').hidden=jKind!=='series';renderJobs()}
+ if(b.dataset.j){await post(`/api/job/${b.dataset.id}/${b.dataset.j}`);load()}
+ if(b.dataset.go!==undefined){browse(b.dataset.go)}
+ if(b.dataset.pick!==undefined){$('jTarget').value=b.dataset.pick;$('dlg').close()}
+ if(b.dataset.copy){const t=document.querySelector(`[data-desc="${CSS.escape(b.dataset.copy)}"]`);try{await navigator.clipboard.writeText(t.value)}catch(_){t.select();document.execCommand('copy')}b.textContent='Скопировано ✓';setTimeout(()=>b.textContent='Копировать',1500);return}
+ if(b.dataset.a==='redesc'){const r=await post(`/api/clip/${b.dataset.id}/redesc`);applyClip(b.dataset.id,r.clip);return}
+ if(b.dataset.a){if(b.dataset.a==='delete'&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Точно?';return}await post(`/api/clip/${b.dataset.id}/${b.dataset.a}`);load()}
+ if(b.dataset.del!==undefined){const list=[...S.config.streamers];list.splice(+b.dataset.del,1);await post('/api/settings',{streamers:list});load()}});
+$('addCh').onclick=async()=>{$('chErr').textContent='';const v=$('newCh').value.trim();if(!v)return;const r=await fetch('/api/streamer_add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:v})});const j=await r.json();if(!r.ok){$('chErr').textContent=j.detail||'Ошибка';return}$('newCh').value='';load()};
+$('newCh').addEventListener('keydown',e=>{if(e.key==='Enter')$('addCh').click()});
+$('qAll').onclick=async()=>{const r=await post('/api/queue_all');load()};
+$('acc').onclick=async()=>{const r=await (await fetch('/api/blotato_accounts')).json();$('accOut').hidden=false;$('accOut').textContent=r.error?('Ошибка: '+r.error):r.items.map(a=>`${a.platform||a.type||''}  id=${a.id}  ${a.username||a.fullname||a.name||''}`).join('\n')||'Аккаунтов нет'};
+async function cl(dry){const r=await fetch('/api/cleanup?dry='+dry,{method:'POST'}).then(r=>r.json());$('cleanOut').hidden=false;$('cleanOut').textContent=(dry?'Удалится:\n':'Удалено:\n')+(r.files.join('\n')||'ничего')}
+$('jAdd').onclick=async()=>{$('jErr').textContent='';const r=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:jKind,target:$('jTarget').value,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').checked,playlist:$('jPl').checked,meta:{author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''}})});const j=await r.json();if(!r.ok){$('jErr').textContent=j.detail||'Ошибка';return}$('jTarget').value='';$('jName').value='';$('jAuthor').value='';$('jSeason').value='';load()};
+let Z=null,adInit=false,adKey='';
+async function loadZal(){Z=await (await fetch('/api/zalip_list')).json();
+ $('pZal').textContent=`${Z.total} готово · ${Z.own.length} своих`;
+ $('zalKinds').textContent='В ролики идут: '+Z.presets.filter(p=>Z.enabled.includes(p.id)).map(p=>p.name).join(', ')+(Z.templates.length?` · шаблонов: ${Z.templates.filter(t=>t.enabled!==false).length}`:'');
+ $('zalOwn').textContent=Z.own.length?Z.own.slice(0,8).join(', ')+(Z.own.length>8?'…':''):'пока пусто';}
+$('zalRebuild').onclick=async()=>{await post('/api/zalip_rebuild');$('zalMsg').textContent='Рисую новые залипалки — это займёт несколько минут, ход видно в блоке «Монтаж».'};
+$('zalOpen').onclick=async()=>{const r=await post('/api/open_folder',{which:'zalip'});$('zalMsg').textContent='Папка: '+r.path+' — положи туда видео, они подхватятся сами.';loadZal()};
+loadZal();setInterval(loadZal,15000);
+const KN2={claude:'ANTHROPIC_API_KEY',gemini:'GEMINI_API_KEY',local:'LOCAL_API_KEY',blotato:'BLOTATO_API_KEY'};
+const AIN={claude:'Claude',gemini:'Gemini',local:'локальная',cloud:'облачный сервис'};
+let CLOUD=null;
+function cloudEnv(){return CLOUD?CLOUD.services[CLOUD.service].env:'OPENROUTER_API_KEY'}
+function kst(p,t,cls){const el=$('ks_'+p);el.textContent=t;el.className='kst'+(cls?' '+cls:'')}
+async function loadKeys(){const k=await (await fetch('/api/keys')).json();
+ CLOUD=k.cloud;KN2.cloud=cloudEnv();const sv=CLOUD.services[CLOUD.service];
+ if(!$('cloudSvc').options.length)$('cloudSvc').innerHTML=Object.entries(CLOUD.services).map(([id,s])=>`<option value="${esc(id)}">${esc(s.name)}</option>`).join('');
+ $('cloudSvc').value=CLOUD.service;$('cloudUrlBox').hidden=CLOUD.service!=='custom';
+ $('cloudLink').hidden=!sv.get_key;if(sv.get_key)$('cloudLink').href=sv.get_key;
+ $('cloudHint').textContent=sv.hint;$('cloudModel').placeholder=sv.model||'выбери из «Список моделей»';
+ const saved=Object.values(CLOUD.services).filter(s=>k.masked[s.env]).map(s=>s.name);
+ $('cloudSaved').textContent=saved.length?'Ключи сохранены: '+saved.join(', '):'';
+ AIN.cloud=sv.name;
+ for(const p of ['claude','gemini','cloud','local','blotato']){const m=k.masked[KN2[p]];if(!$('ks_'+p).dataset.hold)kst(p,p==='local'?('Сервер: '+k.local_url+(m?' · ключ '+m:'')+' — нажми «Проверить»'):(m?'Ключ сохранён '+m:'Ключа нет'),m?'ok':'');$('k_'+p).placeholder=m?('Сохранён '+m+' — вставь новый, чтобы заменить'):$('k_'+p).placeholder}
+ document.querySelectorAll('[data-ai]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.ai===(AIN[k.ai]?k.ai:'none')));
+ document.querySelectorAll('[data-kb]').forEach(b=>b.classList.toggle('on',b.dataset.kb===k.ai))}
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.ai){await post('/api/settings',{montage:{ai:b.dataset.ai}});loadKeys();load()}
+ if(b.dataset.lurl){await post('/api/settings',{montage:{local_url:b.dataset.lurl}});await load();loadKeys();kst('local','Адрес: '+b.dataset.lurl+'. Нажми «Проверить».')}
+ if(b.dataset.ksave){const p=b.dataset.ksave,v=$('k_'+p).value.trim();if(!v){kst(p,p==='local'?'Ключ нужен, только если в LM Studio включена авторизация (токен). Иначе просто нажми «Проверить».':'Сначала вставь ключ в поле','bad');return}
+  await post('/api/keys',{name:KN2[p],value:v});$('k_'+p).value='';$('ks_'+p).dataset.hold='';await loadKeys();load();
+  if(p!=='blotato'){kst(p,'Сохранено, проверяю…');$('ks_'+p).dataset.hold=1;const r=await post('/api/keys/test/'+p);kst(p,r.ok?`✓ ${p==='local'?'Нейросеть отвечает':'Ключ работает'} (модель ${r.model})`:'✗ '+r.error,r.ok?'ok':'bad')}}
+ if(b.dataset.ktest){const p=b.dataset.ktest;$('ks_'+p).dataset.hold=1;kst(p,'Проверяю…');const r=await post('/api/keys/test/'+p);kst(p,r.ok?`✓ ${p==='local'?(r.server||'Нейросеть')+' отвечает':'Ключ работает'} (модель ${r.model}${r.ctx?', контекст '+r.ctx:''}): «${r.answer}»`+(r.warn?'\n⚠ '+r.warn:''):'✗ '+r.error,r.ok?(r.warn?'warn':'ok'):'bad')}
+ if(b.dataset.kmodels){const p=b.dataset.kmodels;$('ks_'+p).dataset.hold=1;kst(p,'Загружаю список…');const r=await (await fetch('/api/keys/models/'+p)).json();
+  if(!r.ok){kst(p,'✗ '+r.error,'bad');return}$('ml_'+p).innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join('');kst(p,`Доступно моделей: ${r.models.length}. Нажми на поле «Модель», чтобы выбрать.`,'ok')}
+ if(b.dataset.kdel){const p=b.dataset.kdel;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Точно удалить?';return}b.dataset.sure='';b.textContent='Удалить ключ';await post('/api/keys',{name:KN2[p],value:''});$('ks_'+p).dataset.hold='';loadKeys();load()}});
+loadKeys();
+$('cloudSvc').onchange=async()=>{await post('/api/settings',{montage:{cloud_service:$('cloudSvc').value,cloud_model:''}});$('ml_cloud').innerHTML='';$('ks_cloud').dataset.hold='';await loadKeys();load()};
+async function adUpload(f,what){$('adMsg').textContent='Загружаю '+f.name+'…';
+ const r=await fetch('/api/ad_upload?what='+what,{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name).replace(/%2E/gi,'.')},body:f});let j={};try{j=await r.json()}catch(_){}
+ $('adMsg').textContent=r.ok?(what==='midroll'?'Мидролл загружен':'Баннер загружен'):(j.detail||'Ошибка');showBan();loadAdChecks();if(r.ok){$('adPrevW').value=what==='midroll'?'midroll':'banner';$('adPrev').click()}}
+$('adUp').onclick=()=>$('adFile').click();$('adMidUp').onclick=()=>$('adMidFile').click();
+$('adFile').onchange=()=>{const f=$('adFile').files[0];if(f)adUpload(f,'banner');$('adFile').value=''};
+$('adMidFile').onchange=()=>{const f=$('adMidFile').files[0];if(f)adUpload(f,'midroll');$('adMidFile').value=''};
+let adPrevName='';
+function adList(el,what,names){$(el).innerHTML=names.map(n=>`<div class="adit"><img src="/api/ad_thumb?what=${what}&name=${encodeURIComponent(n)}&t=${Date.now()}" alt="" data-adshow="${what}" data-n="${esc(n)}" title="Показать в кадре"><span>${esc(n)}</span><button data-addel="${what}" data-n="${esc(n)}" aria-label="Убрать ${esc(n)}">✕</button></div>`).join('')}
+function showBan(){loadAdChecks()}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-addel],[data-adshow]');if(!b)return;
+ if(b.dataset.addel){if(!confirm('Убрать '+b.dataset.n+'?'))return;await fetch('/api/ad_delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({what:b.dataset.addel,name:b.dataset.n})});loadAdChecks();return}
+ $('adPrevW').value=b.dataset.adshow;adPrevName=b.dataset.n;$('adPrev').click();adPrevName=''});
+async function loadAdChecks(){try{const r=await (await fetch('/api/ad_checks?layout='+$('adPrevL').value)).json();
+ adList('adBanList','banner',r.banners);adList('adMidList','midroll',r.midrolls);$('adBanTxt').textContent=r.banners.length?'':'Баннера нет — в роликах будет заглушка';
+ const p=r.plans,lines=[];const fm=(d,x)=>x.midroll?`ролик ${d} с: мидролл на ${x.midroll.at} с (${x.midroll.len} с)`+(x.banner?`, баннер с 30-й секунды`:''):(x.banner?`ролик ${d} с: баннер ${x.banner.from>0?'с '+x.banner.from+' с':'весь ролик'}`:'');
+ if(S&&S.config.ad.mode==='midroll')[15,25,40].forEach(d=>{const t=fm(d,p[d]);if(t)lines.push({ok:true,text:t+(p[d].notes.length?' — '+p[d].notes.join('; '):'')})});
+ $('adChecks').innerHTML=[...r.checks,...lines].map(c=>`<li class="${c.ok?'ok':'bad'}">${c.ok?'✓':'⚠'} ${esc(c.text)}</li>`).join('')}catch(e){}}
+showBan();
+$('adPrev').onclick=async()=>{$('adMsg').textContent='Собираю кадр…';const im=$('adPrevImg');$('adTestVid').hidden=true;im.onload=()=>{im.hidden=false;$('adMsg').textContent=''};im.onerror=()=>{$('adMsg').textContent='Не получилось собрать кадр (загружен ли файл?)'};im.src='/api/ad_preview?layout='+$('adPrevL').value+'&what='+$('adPrevW').value+'&name='+encodeURIComponent(adPrevName)+'&t='+Date.now()};
+$('adPrevL').onchange=loadAdChecks;
+$('adTest').onclick=async()=>{const b=$('adTest');b.disabled=true;$('adMsg').textContent='Собираю тестовый ролик на 35 секунд — это до минуты…';
+ try{const r=await fetch('/api/ad_test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:35,layout:$('adPrevL').value})});const j=await r.json();
+  if(!r.ok){$('adMsg').textContent='Ошибка: '+(j.detail||'');return}
+  const v=$('adTestVid');v.src=j.url+'?'+Date.now();v.hidden=false;$('adPrevImg').hidden=true;
+  $('adMsg').textContent=`Готово: ${j.duration} с.`+(j.plan.midroll?` Мидролл на ${j.plan.midroll.at}-й секунде.`:'')+(j.plan.banner?` Баннер ${j.plan.banner.from>0?'с '+j.plan.banner.from+' с исходного ролика':'весь ролик'}.`:'')}
+ finally{b.disabled=false}};
+// ---------- телефон и интернет ----------
+let R=null;
+function qrBlock(u){return `<div class="qr"><img src="/api/qr?text=${encodeURIComponent(u)}" alt="QR-код ссылки"><div><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a><div class="hint">Наведи камеру телефона на QR-код или открой ссылку. Вход — по паролю.</div></div></div>`}
+async function loadRemote(){try{R=await (await fetch('/api/remote')).json()}catch(e){return}
+ $('remPwSt').textContent=R.password_set?'✓ Пароль задан':'Пароль не задан — без него с телефона не войти';$('remPwSt').className='kst '+(R.password_set?'ok':'bad');
+ $('remLan').checked=R.enabled||R.server_mode;$('remLan').disabled=R.server_mode;
+ $('remLanBox').innerHTML=R.server_mode?'<p class="hint">Ферма запущена на сервере: панель открыта по адресу сервера.</p>':(R.lan_running&&R.lan_urls.length?R.lan_urls.map(qrBlock).join(''):(R.lan_error?`<div class="err">${esc(R.lan_error)}</div>`:''));
+ const t=R.tunnel;$('remTun').textContent=t.state==='off'||t.state==='error'?'Включить доступ из интернета':'Выключить доступ из интернета';
+ $('remTunBox').innerHTML=t.state==='on'?qrBlock(t.url):t.state==='downloading'?'<p class="hint">Скачиваю туннель Cloudflare…</p>':t.state==='starting'?'<p class="hint">Запускаю туннель…</p>':t.state==='error'?`<div class="err">${esc(t.error)}</div>`:'';
+ const on=R.lan_running||t.state==='on';$('pRem').textContent=on?'включён':'выкл';$('pRem').className='pill'+(on?'':' off');
+ $('remOut').hidden=R.local;$('remPwRow').hidden=R.server_mode;if(R.server_mode&&R.password_set){$('remPwSt').textContent='✓ Пароль задан на сервере (меняется в файле .env рядом с docker-compose.yml)'}
+ if(t.state==='downloading'||t.state==='starting')setTimeout(loadRemote,1500)}
+async function remSet(body){const r=await fetch('/api/remote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok){$('remPwSt').textContent='✗ '+(j.detail||'Ошибка');$('remPwSt').className='kst bad';return false}R=j;await loadRemote();return true}
+$('remPwSave').onclick=async()=>{const v=$('remPw').value.trim();if(v.length<6){$('remPwSt').textContent='Пароль — минимум 6 символов';$('remPwSt').className='kst bad';return}if(await remSet({password:v}))$('remPw').value=''};
+$('remLan').onchange=async()=>{if(!await remSet({enabled:$('remLan').checked}))$('remLan').checked=!$('remLan').checked};
+$('remTun').onclick=async()=>{const on=R&&(R.tunnel.state==='off'||R.tunnel.state==='error');await remSet({tunnel:on})};
+$('remLogout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});location.href='/login'};
+loadRemote();setInterval(loadRemote,10000);
+let U=null,updWait=false;
+async function loadUpd(){try{U=await (await fetch('/api/update')).json()}catch(e){if(updWait)$('updSt').textContent='Перезапускаюсь… страница обновится сама';return}
+ if(updWait&&U.status!=='restarting'){location.reload();return}
+ $('pUpd').textContent='версия '+U.current;$('pUpd').className='pill'+(U.status==='available'?' on':'');
+ $('updNow').textContent=U.supported?'':(U.frozen?'Самообновление работает только в ContentFarm.exe на Windows.':'Запущено из исходников: обновляй архивом с исходниками (или git pull) — кнопки ниже для ContentFarm.exe.');
+ if(document.activeElement!==$('updSrc'))$('updSrc').value=U.source||'';$('updAuto').checked=!!U.auto;
+ $('updGo').hidden=U.status!=='available';$('updGo').textContent='Обновить до '+U.latest;
+ const M={idle:'',checking:'Проверяю…',uptodate:'✓ У тебя последняя версия'+(U.checked?' (проверено '+U.checked+')':''),available:'Доступна версия '+U.latest+(U.notes?' — '+U.notes.slice(0,300):''),downloading:'Скачиваю новую версию… '+U.progress+'%',installing:'Распаковываю…',restarting:'Программа перезапускается — подожди 10–30 секунд',error:'✕ '+U.error};
+ $('updSt').textContent=(M[U.status]||'')+(U.update_error?'\nПрошлое обновление не удалось: '+U.update_error:'');$('updSt').className='kst'+(U.status==='error'?' bad':U.status==='uptodate'?' ok':'');
+ if(U.status==='restarting')updWait=true}
+loadUpd();setInterval(loadUpd,4000);
+$('updSave').onclick=async()=>{await post('/api/update/settings',{source:$('updSrc').value.trim(),auto:$('updAuto').checked});loadUpd()};
+$('updAuto').onchange=()=>$('updSave').click();
+$('updCheck').onclick=async()=>{$('updSt').textContent='Проверяю…';await post('/api/update/check');loadUpd()};
+$('updGo').onclick=async()=>{if(!confirm('Обновить до '+U.latest+'? Программа закроется и откроется снова.'))return;await post('/api/update/install');updWait=true;loadUpd()};
+$('updUp').onclick=()=>$('updFile').click();
+$('updFile').onchange=async()=>{const f=$('updFile').files[0];if(!f)return;$('updSt').className='kst';$('updSt').textContent='Загружаю архив… это может занять минуту';
+ const r=await fetch('/api/update/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});const j=await r.json().catch(()=>({}));$('updFile').value='';
+ if(!r.ok){$('updSt').className='kst bad';$('updSt').textContent='✕ '+(j.detail||'не получилось');return}
+ $('updSt').className='kst ok';$('updSt').textContent='Ставлю версию '+(j.version||'')+' — программа перезапустится, страница обновится сама';updWait=true};
+// ---------- загрузка видео ----------
+$('upBtn').onclick=()=>$('upFile').click();
+function upOne(f){return new Promise(res=>{const x=new XMLHttpRequest();
+ const q=new URLSearchParams({kind:jKind,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').checked?'1':'0',author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''});
+ x.open('POST','/api/upload?'+q);x.setRequestHeader('X-Filename',encodeURIComponent(f.name));
+ x.upload.onprogress=e=>{if(e.lengthComputable)$('upBar').firstElementChild.style.width=(e.loaded*100/e.total).toFixed(1)+'%';$('upMsg').textContent=`Загружаю ${f.name}: ${(e.loaded/1048576).toFixed(0)} из ${(e.total/1048576).toFixed(0)} МБ`};
+ x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}res(x.status===200?null:(j.detail||'ошибка '+x.status))};x.onerror=()=>res('обрыв связи');x.send(f)})}
+$('upFile').onchange=async()=>{const fs=[...$('upFile').files];$('upFile').value='';if(!fs.length)return;$('upBar').hidden=false;let ok=0;
+ for(const f of fs){$('upBar').firstElementChild.style.width='0';const err=await upOne(f);if(err){$('upMsg').textContent=`✗ ${f.name}: ${err}`;break}ok++}
+ if(ok===fs.length)$('upMsg').textContent=`✓ Загружено: ${ok}. Видео уже в «Заданиях» — нарезка начнётся сама.`;$('upBar').hidden=true;load()};
+$('jClear').onclick=async()=>{await post('/api/jobs_clear');load()};
+$('openInbox').onclick=async()=>{const r=await post('/api/open_folder',{which:'inbox'});$('jErr').textContent='Папка: '+r.path};
+let curDir='';
+async function browse(p){const r=await fetch('/api/ls?path='+encodeURIComponent(p||''));const j=await r.json();if(!r.ok){$('dlgPath').textContent=j.detail||'Ошибка';return}
+ curDir=j.path;$('dlgPath').textContent=j.path||'Диски и папки';$('dlgPick').disabled=!j.path;
+ const nm=p=>p.split(/[\\/]/).filter(Boolean).pop()||p;
+ $('dlgList').innerHTML=(j.parent!==null?`<button data-go="${esc(j.parent)}">⬆ Наверх</button>`:'')+j.dirs.map(d=>`<button data-go="${esc(d)}">📁 ${esc(j.path?nm(d):d)}</button>`).join('')+j.files.map(f=>`<button class="file" data-pick="${esc(f.path)}">🎬 ${esc(nm(f.path))} · ${f.mb} МБ</button>`).join('')||'<div class="empty">Здесь нет видео</div>'}
+$('jBrowse').onclick=()=>{$('dlg').showModal();browse(curDir)};
+$('dlgClose').onclick=()=>$('dlg').close();
+$('dlgPick').onclick=()=>{if(curDir){$('jTarget').value=curDir;$('dlg').close()}};
+$('dry').onclick=()=>cl(true);$('clean').onclick=()=>cl(false);
+load();setInterval(load,3000);
+}
+</script>
+</body>
+</html>

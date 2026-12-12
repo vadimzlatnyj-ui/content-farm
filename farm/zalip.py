@@ -1,0 +1,2138 @@
+"""Генератор залипалок: физические анимации для нижней половины шортса (1080x960).
+
+У каждого пресета есть набор настроек (PARAMS): ползунки, цвета, переключатели.
+Панель строит по ним форму, «Рандом» берёт случайные значения, «По умолчанию» — default.
+Рендер через pycairo, кадры идут прямо в ffmpeg; звук отскоков — отдельным WAV.
+"""
+import math
+import random
+import subprocess
+import wave
+
+import numpy as np
+
+try:
+    import cairo
+except ImportError:  # pragma: no cover
+    cairo = None
+
+TAU = math.tau
+
+# ---------- цвета ----------
+PALETTES = ["rainbow", "fire", "neon", "ice", "sunset", "pastel", "gold", "mono", "custom", "chroma"]
+PALETTE_NAMES = {"rainbow": "Радуга", "fire": "Огонь", "neon": "Неон", "ice": "Лёд", "sunset": "Закат",
+                 "pastel": "Пастель", "gold": "Золото", "mono": "Белый", "custom": "Свой градиент (цвет 1 → 2)",
+                 "chroma": "Хромакей: фото/видео в стенках"}
+CHROMA_RGB = (0.0, 1.0, 0.0)  # чистый зелёный: при сборке ролика вместо него подставляется фото или видео
+SCALES = {"major": [523, 587, 659, 784, 880, 1047, 1175, 1319],
+          "minor": [523, 587, 622, 698, 784, 831, 932, 1047],
+          "penta": [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568],
+          "low": [262, 294, 330, 392, 440, 523, 587, 659]}
+NOTES = SCALES["major"]
+
+
+def hsl(h, s, l):
+    h = (h % 360) / 360
+    s /= 100
+    l /= 100
+
+    def f(n):
+        k = (n + h * 12) % 12
+        a = s * min(l, 1 - l)
+        return l - a * max(-1, min(k - 3, 9 - k, 1))
+
+    return f(0), f(8), f(4)
+
+
+def hex2rgb(h, default=(1, 1, 1)):
+    try:
+        h = str(h).lstrip("#")
+        return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except (ValueError, IndexError):
+        return default
+
+
+def rgb2hex(c):
+    return "#" + "".join(f"{max(0, min(255, int(v * 255))):02x}" for v in c)
+
+
+def color(t, palette="rainbow", c1=(1, 0.3, 0.5), c2=(0.3, 0.6, 1)):
+    t = t % 1
+    if palette == "chroma":
+        return CHROMA_RGB
+    if palette == "fire":
+        return hsl(t * 50, 95, 50 + t * 15)
+    if palette == "neon":
+        return hsl(280 + t * 140, 100, 62)
+    if palette == "ice":
+        return hsl(175 + t * 60, 90, 55 + t * 20)
+    if palette == "sunset":
+        return hsl(330 + t * 70, 90, 60)
+    if palette == "pastel":
+        return hsl(t * 360, 75, 78)
+    if palette == "gold":
+        return hsl(35 + t * 20, 90, 50 + abs(t - 0.5) * 30)
+    if palette == "mono":
+        v = 0.75 + 0.25 * abs(t * 2 - 1)
+        return v, v, v
+    if palette == "custom":
+        u = 1 - abs(t * 2 - 1)  # туда-обратно, без скачка цвета
+        return tuple(a + (b - a) * u for a, b in zip(c1, c2))
+    return hsl(t * 360, 90, 60)
+
+
+# ---------- описание настроек ----------
+def P(id_, label, type_, default, lo=None, hi=None, step=None, options=None, rand=True):
+    d = {"id": id_, "label": label, "type": type_, "default": default}
+    if lo is not None:
+        d.update(min=lo, max=hi, step=step or (1 if type_ == "int" else 0.01))
+    if options:
+        d["options"] = options
+    d["rand"] = rand
+    return d
+
+
+BREAK_OPTS = [["dots", "Осыпается точками"], ["shards", "Разлетается осколками"], ["flash", "Вспышка-волна"],
+              ["none", "Просто исчезает"]]
+COMMON = [
+    P("palette", "Палитра", "select", "rainbow", options=[[k, v] for k, v in PALETTE_NAMES.items()]),
+    P("color1", "Цвет 1", "color", "#ff4d8d"),
+    P("color2", "Цвет 2", "color", "#4dc3ff"),
+    P("bg", "Фон", "color", "#07060c", rand=False),
+    P("ball_color", "Цвет шарика", "select", "white",
+      options=[["white", "Белый"], ["palette", "По палитре"], ["custom", "Цвет 1"]]),
+    P("trail", "След шарика", "select", "none",
+      options=[["none", "Нет"], ["short", "Короткий"], ["long", "Длинный"], ["rings", "Контуры"]]),
+    P("glow", "Свечение", "float", 0.7, 0, 1, 0.05),
+    P("counter", "Счётчик сверху", "bool", False, rand=False),
+    P("scale", "Звук отскоков", "select", "major",
+      options=[["major", "Мажор"], ["minor", "Минор"], ["penta", "Пентатоника"], ["low", "Низкие ноты"]]),
+    P("timescale", "Скорость всего", "float", 1.0, 0.4, 2.0, 0.05, rand=False),
+]
+
+# «Почти победа» — правило для всех залипалок: к середине ролика шарики размножаются,
+# счёт почти добирает до цели, но в конце не хватает 1–2. Включается в ролике (zalip.drama),
+# здесь — только тонкая настройка и предпросмотр.
+DRAMA_PARAMS = [
+    P("drama", "Показать «Почти победу» в предпросмотре", "bool", False, rand=False),
+    P("split_at", "Размножение начинается (доля ролика)", "float", 0.45, 0.25, 0.65, 0.01),
+    P("doublings", "Сколько раз удваиваются", "int", 3, 1, 5),
+    P("close_at", "Тревога и таймер (доля ролика)", "float", 0.8, 0.65, 0.92, 0.01),
+    P("miss", "Не хватит до цели (до N)", "int", 2, 1, 5),
+]
+
+
+class Base:
+    NAME = ""
+    MULT = True      # при «Почти победе» шарики можно размножать копированием
+    MAXB = 64        # предел шариков при размножении
+    SCORE = "УДАРОВ"  # что считаем в «Почти победе»
+    FINALE = 1.8     # секунд на «ПРОИГРЫШ» в конце
+    DESC = ""
+    PARAMS = []
+
+    def __init__(self, W=1080, H=960, params=None, seed=None):
+        self.W, self.H = W, H
+        self.k = min(W / 540, H / 600)  # масштаб: базовая сцена ~540x600
+        self.p = defaults(self.ID)
+        if params:
+            for d in self.PARAMS + COMMON + DRAMA_PARAMS:
+                if d["id"] in params and params[d["id"]] is not None:
+                    self.p[d["id"]] = _coerce(d, params[d["id"]])
+        self.seed = random.randrange(10 ** 9) if seed is None else seed
+        self.rng = random.Random(self.seed)
+        self.fx = random.Random(self.seed + 1)  # частицы — отдельно, чтобы картинка не влияла на физику
+        self.C = (W / 2, H / 2)
+        self.drama = False
+        self.dur = self.goal = None
+        self.score = 0
+        self._twin = False
+        self.t = 0.0
+        self.events = []  # (время, частота) — для звука
+        self.note_i = 0
+        if self.p.get("palette") == "chroma":  # хромакей: без свечения (полупрозрачный зелёный вырезается плохо)
+            self.p["glow"] = 0.0
+            if self.p.get("ball_color") == "palette":
+                self.p["ball_color"] = "white"
+        self.c1, self.c2 = hex2rgb(self.p["color1"]), hex2rgb(self.p["color2"])
+        self.bgc = hex2rgb(self.p["bg"], (0.03, 0.02, 0.05))
+        self.notes = SCALES.get(self.p["scale"], NOTES)
+        self.reset_full()
+
+    # ---------- общее ----------
+    def col(self, t):
+        return color(t, self.p["palette"], self.c1, self.c2)
+
+    def reset_full(self):
+        self.parts, self.balls, self.ghosts = [], [], []
+        self.reset_at = None
+        self.count = 0
+        self.reset()
+
+    def reset(self):
+        pass
+
+    def ping(self, idx=None, freq=None):
+        self.score += 1
+        if self.drama and self.goal and self.score > self.goal - 1:  # цель не достигается никогда
+            self.score = self.goal - 1
+        if not self.events or self.t - self.events[-1][0] > 0.04:
+            if freq is None:
+                if idx is None:
+                    idx = self.note_i
+                    self.note_i += 1
+                freq = self.notes[idx % len(self.notes)]
+            self.events.append((self.t, freq))
+
+    def burst(self, x, y, c, n, sp, kind=0):
+        if self._twin:
+            return
+        sp *= self.k
+        for _ in range(n):
+            a = self.fx.random() * TAU
+            v = (0.3 + self.fx.random()) * sp
+            self.parts.append([x, y, math.cos(a) * v, math.sin(a) * v, 1.0, c, kind])
+
+    def break_fx(self, cx, cy, r, c, mode):
+        if mode == "dots":
+            for i in range(36):
+                a = i / 36 * TAU
+                self.burst(cx + math.cos(a) * r, cy + math.sin(a) * r, c, 2, 160)
+        elif mode == "shards":
+            for i in range(24):
+                a = i / 24 * TAU
+                x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+                v = (120 + self.fx.random() * 200) * self.k
+                self.parts.append([x, y, math.cos(a) * v, math.sin(a) * v, 1.0, c, 1])
+        elif mode == "flash":
+            self.ghosts.append([cx, cy, r, 1.0, c])
+        self.events.append((self.t, 196))
+
+    def new_ball(self, x=None, y=None, speed=None, angle=None, r=None, c=None):
+        a = self.rng.random() * TAU if angle is None else angle
+        sp = (self.p.get("speed", 400) if speed is None else speed) * self.k
+        return {"x": self.C[0] + math.cos(a) * 5 if x is None else x,
+                "y": self.C[1] - 20 * self.k if y is None else y,
+                "vx": math.cos(a) * sp, "vy": math.sin(a) * sp,
+                "r": (r if r is not None else self.p.get("ball", 10)) * self.k,
+                "c": self.rng.random() if c is None else c, "tr": [], "a": 0.0, "va": 0.0, "cd": 0.0}
+
+    def keep_speed(self, b):
+        s = math.hypot(b["vx"], b["vy"])
+        mn = self.p.get("speed", 400) * self.k
+        mx = 2200 * self.k
+        if s < mn:
+            f = mn / (s or 1)
+            b["vx"] *= f
+            b["vy"] *= f
+        elif s > mx:
+            b["vx"] *= mx / s
+            b["vy"] *= mx / s
+
+    def reflect(self, b, nx, ny, rest=1.0, keep=True, jitter=30):
+        """Отражение, если шарик движется вдоль нормали (nx, ny) — то есть в стенку."""
+        vn = b["vx"] * nx + b["vy"] * ny
+        if vn > 0:
+            b["vx"] -= (1 + rest) * vn * nx
+            b["vy"] -= (1 + rest) * vn * ny
+            if jitter:
+                b["vx"] += (self.rng.random() - 0.5) * jitter * self.k
+            if keep:
+                self.keep_speed(b)
+            else:
+                mx = 2000 * self.k
+                s = math.hypot(b["vx"], b["vy"])
+                if s > mx:
+                    b["vx"] *= mx / s
+                    b["vy"] *= mx / s
+            return True
+        return False
+
+    def inside_circle(self, b, cx, cy, R, **kw):
+        dx, dy = b["x"] - cx, b["y"] - cy
+        d = math.hypot(dx, dy) or 1
+        if d + b["r"] > R:
+            nx, ny = dx / d, dy / d
+            hit = self.reflect(b, nx, ny, **kw)
+            kk = max(0, R - b["r"])
+            b["x"], b["y"] = cx + nx * kk, cy + ny * kk
+            return hit
+        return False
+
+    def outside_circle(self, b, cx, cy, R, **kw):
+        dx, dy = b["x"] - cx, b["y"] - cy
+        d = math.hypot(dx, dy) or 1
+        if d < R + b["r"]:
+            nx, ny = dx / d, dy / d
+            b["x"], b["y"] = cx + nx * (R + b["r"]), cy + ny * (R + b["r"])
+            return self.reflect(b, -nx, -ny, **kw)
+        return False
+
+    def segment(self, b, ax, ay, bx, by, **kw):
+        ex, ey = bx - ax, by - ay
+        L2 = ex * ex + ey * ey or 1
+        u = max(0.0, min(1.0, ((b["x"] - ax) * ex + (b["y"] - ay) * ey) / L2))
+        qx, qy = ax + ex * u, ay + ey * u
+        dx, dy = b["x"] - qx, b["y"] - qy
+        d = math.hypot(dx, dy)
+        if d < b["r"]:
+            if d < 1e-6:
+                dx, dy, d = -ey, ex, math.sqrt(L2)
+            nx, ny = dx / d, dy / d
+            b["x"], b["y"] = qx + nx * b["r"], qy + ny * b["r"]
+            return self.reflect(b, -nx, -ny, **kw)
+        return False
+
+    def walls(self, b):
+        W, H = self.W, self.H
+        if b["x"] < b["r"]:
+            b["x"], b["vx"] = b["r"], abs(b["vx"])
+        if b["x"] > W - b["r"]:
+            b["x"], b["vx"] = W - b["r"], -abs(b["vx"])
+        if b["y"] < b["r"]:
+            b["y"], b["vy"] = b["r"], abs(b["vy"])
+        if b["y"] > H - b["r"]:
+            b["y"], b["vy"] = H - b["r"], -abs(b["vy"]) * 0.9
+
+    def move(self, b, dt, g=None):
+        g = (self.p.get("grav", 0) if g is None else g) * self.k
+        b["vy"] += g * dt
+        b["x"] += b["vx"] * dt
+        b["y"] += b["vy"] * dt
+        b["a"] += b["va"] * dt
+        if b["cd"] > 0:
+            b["cd"] -= dt
+
+    def step(self, dt):
+        dt *= self.p.get("timescale", 1.0)
+        self.t += dt
+        if self.drama:
+            dt = self.drama_step(dt)
+        if dt:
+            self.update(dt)
+        k = self.k
+        for p in self.parts:
+            p[0] += p[2] * dt
+            p[1] += p[3] * dt
+            p[3] += 400 * k * dt
+            p[4] -= dt * 1.2
+        self.parts = [p for p in self.parts if p[4] > 0][-3000:]
+        for g in self.ghosts:
+            g[2] += 260 * k * dt
+            g[3] -= dt * 1.6
+        self.ghosts = [g for g in self.ghosts if g[3] > 0]
+        if self.reset_at is not None and self.t > self.reset_at:
+            self.reset_full()
+
+    def update(self, dt):
+        pass
+
+    # ---------- «Почти победа» ----------
+    def enable_drama(self, seconds, fps=30, sub=6):
+        """Сценарий под длину ролика. Цель подбирается прогоном той же симуляции без картинки."""
+        self.drama = True
+        self.dur = seconds * self.p.get("timescale", 1.0)
+        self.d_fps, self.d_sub = fps, sub
+        self.d_state()
+        twin = type(self)(self.W, self.H, dict(self.p), self.seed)
+        twin._twin = True
+        twin.drama, twin.dur, twin.goal = True, self.dur, 10 ** 9
+        twin.d_state()
+        dt = 1 / fps / sub
+        end = self.dur - self.FINALE
+        while twin.t < end and not twin.lost:
+            twin.step(dt)
+        miss = 1 + random.Random(self.seed).randrange(max(1, int(self.p["miss"])))
+        self.goal = max(5, twin.score + miss)
+
+    def d_state(self):
+        self.lost, self.lost_t, self.beat = False, 0.0, 0.0
+        self.waves = 0
+        self.wave_t = -1.0
+        self.boost = 1.0
+
+    def frac(self):
+        return self.t / self.dur if self.dur else 0.0
+
+    def closing(self):
+        c = self.p["close_at"]
+        return max(0.0, (self.frac() - c) / max(0.01, 1 - c))
+
+    def drama_step(self, dt):
+        """Возвращает dt для физики (0 — после проигрыша физика стоит)."""
+        if self.lost:
+            if not self._twin and self.preview and self.t > self.dur + 2.5:  # предпросмотр — по кругу
+                self.t = 0.0
+                self.score = 0
+                self.reset_full()
+                self.d_state()
+            return 0.0
+        if self.t >= self.dur - self.FINALE:
+            self.lose()
+            return 0.0
+        f = self.frac()
+        sa = self.p["split_at"]
+        n = int(self.p["doublings"])
+        if self.waves < n and f >= sa + self.waves * (0.32 - sa * 0.2) / n:
+            self.waves += 1
+            self.wave_t = self.t
+            self.multiply()
+        cl = self.closing()
+        if cl > 0 and not self._twin:  # сердцебиение
+            self.beat -= dt
+            if self.beat <= 0:
+                self.events.append((self.t, 98))
+                self.beat = 0.7 - 0.45 * cl
+        return dt * self.boost
+
+    def multiply(self):
+        if not self.MULT or not self.balls:
+            self.boost = min(2.2, self.boost * 1.3)  # шариков не размножить — ускоряем
+            return
+        born = []
+        for b in self.balls:
+            if len(self.balls) + len(born) >= self.MAXB:
+                break
+            nb = dict(b)
+            nb["tr"] = []
+            ang = math.atan2(b["vy"], b["vx"]) + self.rng.uniform(0.5, 1.2) * self.rng.choice((-1, 1))
+            sp = math.hypot(b["vx"], b["vy"])
+            nb["vx"], nb["vy"] = math.cos(ang) * sp, math.sin(ang) * sp
+            nb["c"] = b.get("c", 0) + 0.1
+            born.append(nb)
+            self.burst(b["x"], b["y"], (0.4, 1, 0.6), 5, 160)
+        self.balls += born
+        self.events.append((self.t, 523))
+
+    def lose(self):
+        self.lost = True
+        self.lost_t = self.t
+        if self._twin:
+            return
+        red = (1, 0.18, 0.2)
+        for b in self.balls[:120]:
+            self.burst(b["x"], b["y"], red, 3, 260)
+        self.balls = []
+        self.ghosts.append([self.C[0], self.C[1], 240 * self.k, 1.0, red])
+        for i, fr in enumerate((330, 262, 196, 131)):
+            self.events.append((self.t + i * 0.18, fr))
+
+    preview = False
+
+    def text(self, ctx, txt, x, y, size, rgb, alpha=1.0):
+        k = self.k
+        ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        ctx.set_font_size(size * k)
+        ext = ctx.text_extents(txt)
+        ctx.new_path()
+        ctx.move_to(x - ext.x_advance / 2, y)
+        ctx.text_path(txt)
+        ctx.set_source_rgba(0, 0, 0, 0.85 * alpha)
+        ctx.set_line_width(5 * k)
+        ctx.stroke_preserve()
+        ctx.set_source_rgba(*rgb, alpha)
+        ctx.fill()
+
+    def bar(self, ctx, y, frac, rgb, h=13):
+        k = self.k
+        x0, w = self.W * 0.12, self.W * 0.76
+        ctx.new_path()
+        ctx.rectangle(x0, y, w, h * k)
+        ctx.set_source_rgba(1, 1, 1, 0.12)
+        ctx.fill()
+        ctx.new_path()
+        ctx.rectangle(x0, y, w * max(0.0, min(1.0, frac)), h * k)
+        ctx.set_source_rgb(*rgb)
+        ctx.fill()
+
+    def drama_under(self, ctx):
+        cl = self.closing()
+        if cl > 0 and not self.lost:  # красная тревога
+            pulse = 0.5 + 0.5 * math.sin(self.t * (6 + 10 * cl))
+            ctx.set_source_rgba(1, 0.1, 0.15, 0.10 * cl * (0.5 + pulse))
+            ctx.rectangle(0, 0, self.W, self.H)
+            ctx.fill()
+
+    def drama_over(self, ctx):
+        """Счёт, цель, время и крупные надписи — поверх всего."""
+        p, k = self.p, self.k
+        cx, cy = self.W / 2, self.H / 2
+        f = self.frac()
+        cl = self.closing()
+        pulse = 0.5 + 0.5 * math.sin(self.t * (6 + 10 * cl))
+        left = self.goal - self.score
+        prog = self.score / self.goal
+        pc = (0.3, 0.95, 0.5) if prog < 0.7 else (1, 0.85, 0.2) if prog < 0.93 else (1, 0.45, 0.2)
+        self.text(ctx, f"{self.SCORE}  {self.score} / {self.goal}", self.W / 2, 34 * k, 24, (1, 1, 1))
+        self.bar(ctx, 44 * k, prog, pc)
+        end = self.dur - self.FINALE
+        tl = max(0.0, end - self.t)
+        tc = (0.3, 0.9, 1) if tl > end * 0.3 else (1, 0.3, 0.3)
+        self.bar(ctx, self.H - 30 * k, tl / end, tc, h=10)
+        self.text(ctx, f"0:{int(math.ceil(tl / max(0.01, p.get('timescale', 1)))):02d}",
+                  self.W / 2, self.H - 36 * k, 18, tc)
+        if self.lost:
+            a = min(1.0, (self.t - self.lost_t) * 3)
+            ctx.set_source_rgba(0, 0, 0, 0.45 * a)
+            ctx.rectangle(0, 0, self.W, self.H)
+            ctx.fill()
+            self.text(ctx, "ПРОИГРЫШ", cx, cy - 4 * k, 58, (1, 0.25, 0.28), a)
+            self.text(ctx, f"не хватило {left}", cx, cy + 40 * k, 26, (1, 1, 1), a)
+        elif self.waves and left <= max(6, self.goal * 0.08) and f > p["close_at"] - 0.1:
+            self.text(ctx, f"ЕЩЁ {left}!", cx, cy + 12 * k, 40 + 8 * pulse, (1, 0.85, 0.2), 0.55 + 0.45 * pulse)
+        elif self.wave_t >= 0 and self.t - self.wave_t < 1.2:
+            a = 1 - (self.t - self.wave_t) / 1.2
+            word = "РАЗМНОЖЕНИЕ!" if self.MULT else "УСКОРЕНИЕ!"
+            self.text(ctx, f"{word} ×{2 ** self.waves if self.MULT else ''}".rstrip(" ×"),
+                      cx, cy + 12 * k, 34, (0.4, 1, 0.6), 0.3 + 0.7 * a)
+
+    # ---------- рисование ----------
+    def stroke_glow(self, ctx, c, w):
+        g = self.p["glow"]
+        if g > 0:
+            for width, alpha in ((w * 3.2, 0.12), (w * 2, 0.22)):
+                ctx.set_source_rgba(*c, alpha * g)
+                ctx.set_line_width(width)
+                ctx.stroke_preserve()
+        ctx.set_source_rgb(*c)
+        ctx.set_line_width(w)
+        ctx.stroke()
+
+    def arc(self, ctx, cx, cy, r, a0, a1, c, w):
+        ctx.new_path()
+        ctx.arc(cx, cy, r, a0, a1)
+        self.stroke_glow(ctx, c, w)
+
+    def ball_rgb(self, b):
+        m = self.p["ball_color"]
+        if m == "palette":
+            return self.col(b["c"])
+        if m == "custom":
+            return self.c1
+        return 1, 1, 1
+
+    def draw_balls(self, ctx, balls=None):
+        balls = self.balls if balls is None else balls
+        k = self.k
+        trail = self.p["trail"]
+        n = {"short": 10, "long": 40, "rings": 60}.get(trail, 0)
+        few = len(balls) < 25
+        for b in balls:
+            c = self.ball_rgb(b)
+            if n and few:
+                b["tr"].append((b["x"], b["y"], b["r"]))
+                del b["tr"][:-n]
+                L = len(b["tr"])
+                for i, (x, y, r) in enumerate(b["tr"]):
+                    a = (i + 1) / L
+                    tc = self.col(b["c"] + i / 60) if self.p["ball_color"] == "white" else c
+                    ctx.new_path()
+                    if trail == "rings":
+                        ctx.set_source_rgba(*tc, 0.5 * a)
+                        ctx.set_line_width(2 * k)
+                        ctx.arc(x, y, r, 0, TAU)
+                        ctx.stroke()
+                    else:
+                        ctx.set_source_rgba(*tc, 0.45 * a)
+                        ctx.arc(x, y, r * (0.4 + 0.6 * a), 0, TAU)
+                        ctx.fill()
+            if few and self.p["glow"] > 0:
+                ctx.set_source_rgba(*c, 0.25 * self.p["glow"])
+                ctx.new_path()
+                ctx.arc(b["x"], b["y"], b["r"] * 1.7, 0, TAU)
+                ctx.fill()
+            self.draw_ball_shape(ctx, b, c)
+
+    def draw_ball_shape(self, ctx, b, c):
+        ctx.set_source_rgb(*c)
+        ctx.new_path()
+        ctx.arc(b["x"], b["y"], b["r"], 0, TAU)
+        ctx.fill()
+
+    def draw(self, ctx):
+        k = self.k
+        ctx.set_source_rgb(*self.bgc)
+        ctx.rectangle(0, 0, self.W, self.H)
+        ctx.fill()
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+        if self.drama:
+            self.drama_under(ctx)
+        self.paint(ctx)
+        for g in self.ghosts:
+            ctx.set_source_rgba(*g[4], max(0, g[3]))
+            ctx.set_line_width(6 * k * g[3])
+            ctx.new_path()
+            ctx.arc(g[0], g[1], g[2], 0, TAU)
+            ctx.stroke()
+        for p in self.parts:
+            ctx.set_source_rgba(*p[5], max(0, p[4]))
+            if p[6] == 1:
+                ctx.set_line_width(3 * k)
+                ctx.new_path()
+                ctx.move_to(p[0], p[1])
+                ctx.line_to(p[0] - p[2] * 0.03, p[1] - p[3] * 0.03)
+                ctx.stroke()
+            else:
+                ctx.rectangle(p[0] - 2 * k, p[1] - 2 * k, 4 * k, 4 * k)
+                ctx.fill()
+        self.draw_balls(ctx)
+        if self.drama and self.goal:
+            self.drama_over(ctx)
+        elif self.p["counter"]:
+            txt = self.info()
+            if txt:
+                ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                ctx.set_font_size(30 * k)
+                ext = ctx.text_extents(txt)
+                ctx.move_to((self.W - ext.x_advance) / 2, 40 * k)
+                ctx.text_path(txt)
+                ctx.set_source_rgb(0, 0, 0)
+                ctx.set_line_width(6 * k)
+                ctx.stroke_preserve()
+                ctx.set_source_rgb(1, 1, 1)
+                ctx.fill()
+
+    def paint(self, ctx):
+        pass
+
+    def info(self):
+        return ""
+
+
+# ====================== ПРЕСЕТЫ ======================
+class Rings(Base):
+    ID = "rings"
+    NAME = "Побег из колец"
+    DESC = "Шарик пробивает вращающиеся кольца по одному, кольцо осыпается"
+    PARAMS = [
+        P("rings", "Колец", "int", 8, 2, 60),
+        P("outer", "Внешний радиус", "int", 250, 140, 290),
+        P("inner", "Внутренний радиус", "int", 60, 25, 160),
+        P("thick", "Толщина колец", "float", 8, 2, 20, 0.5),
+        P("gap", "Размер прохода, °", "int", 40, 12, 120),
+        P("spiral", "Сдвиг проходов (спираль), °", "int", 0, 0, 60),
+        P("rot", "Вращение, °/с", "int", 60, 0, 240),
+        P("alt", "Кольца крутятся навстречу", "bool", True),
+        P("ball", "Размер шарика", "float", 12, 4, 30, 0.5),
+        P("grav", "Гравитация", "int", 900, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 420, 150, 900, 10),
+        P("brk", "Разрушение кольца", "select", "dots", options=BREAK_OPTS),
+        P("fill", "Заливка внутри", "bool", False),
+        P("core", "Ядро в центре", "bool", False),
+    ]
+
+    def reset(self):
+        p, k = self.p, self.k
+        n = int(p["rings"])
+        lo, hi = min(p["inner"], p["outer"] - 10), p["outer"]
+        self.rings = []
+        g0 = self.rng.random() * TAU
+        for i in range(n):
+            r = (lo + i * ((hi - lo) / max(1, n - 1))) * k
+            self.rings.append({"r": r, "g": g0 + math.radians(p["spiral"]) * i, "a": 0.0,
+                               "sp": (-1 if (i % 2 and p["alt"]) else 1) * (1 + i * 0.08), "t": i / n, "alive": True})
+        self.balls.append(self.new_ball(y=self.C[1] - (lo * 0.4) * k if p["core"] else None))
+
+    def ang_off(self, b, ring):
+        a = (math.atan2(b["y"] - self.C[1], b["x"] - self.C[0]) - ring["a"] - ring["g"]) % TAU
+        if a > math.pi:
+            a -= TAU
+        return abs(a)
+
+    def kill(self, ring):
+        ring["alive"] = False
+        self.count += 1
+        self.break_fx(self.C[0], self.C[1], ring["r"], self.col(ring["t"]), self.p["brk"])
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        TH = p["thick"] * k
+        rot = math.radians(p["rot"])
+        for r in self.rings:
+            r["a"] += rot * r["sp"] * dt
+        for b in self.balls:
+            self.move(b, dt)
+            if p["core"]:
+                if self.outside_circle(b, C[0], C[1], 16 * k):
+                    self.ping()
+            dx, dy = b["x"] - C[0], b["y"] - C[1]
+            d = math.hypot(dx, dy) or 1
+            nx, ny = dx / d, dy / d
+            ring = next((r for r in self.rings if r["alive"]), None)
+            if ring:
+                inner = ring["r"] - TH / 2
+                if d + b["r"] > inner:
+                    half = p["gap"] * math.pi / 360 - b["r"] / ring["r"] * 0.8
+                    if self.ang_off(b, ring) < half:
+                        if d - b["r"] > ring["r"] + TH / 2:
+                            self.kill(ring)
+                    elif d < ring["r"]:
+                        if self.reflect(b, nx, ny):
+                            self.ping()
+                        kk = inner - b["r"]
+                        b["x"], b["y"] = C[0] + nx * kk, C[1] + ny * kk
+                    else:
+                        self.kill(ring)
+            elif self.reset_at is None:
+                self.reset_at = self.t + 2.5
+            self.walls(b)
+
+    def paint(self, ctx):
+        C, k = self.C, self.k
+        TH = self.p["thick"] * k
+        half = self.p["gap"] * math.pi / 360
+        alive = [r for r in self.rings if r["alive"]]
+        if self.p["fill"] and alive:
+            ctx.set_source_rgba(*self.col(alive[0]["t"]), 0.13)
+            ctx.new_path()
+            ctx.arc(C[0], C[1], alive[0]["r"], 0, TAU)
+            ctx.fill()
+        for r in alive:
+            a0 = r["a"] + r["g"]
+            self.arc(ctx, C[0], C[1], r["r"], a0 + half, a0 - half + TAU, self.col(r["t"]), TH)
+        if self.p["core"]:
+            ctx.set_source_rgb(*self.col(self.t * 0.1))
+            ctx.new_path()
+            ctx.arc(C[0], C[1], 16 * k, 0, TAU)
+            ctx.fill()
+
+    def info(self):
+        return f"Колец осталось: {sum(r['alive'] for r in self.rings)}"
+
+
+class Polygons(Base):
+    ID = "polygons"
+    NAME = "Побег из фигур"
+    DESC = "Вложенные вращающиеся многоугольники с проходом в одной стороне"
+    PARAMS = [
+        P("layers", "Слоёв", "int", 5, 1, 16),
+        P("sides", "Углов", "int", 3, 3, 8),
+        P("outer", "Внешний размер", "int", 260, 150, 290),
+        P("inner", "Внутренний размер", "int", 90, 40, 180),
+        P("gap", "Размер прохода, доля стороны", "float", 0.25, 0.12, 0.7, 0.01),
+        P("thick", "Толщина", "float", 6, 2, 16, 0.5),
+        P("rot", "Вращение, °/с", "int", 50, 0, 200),
+        P("alt", "Слои крутятся навстречу", "bool", True),
+        P("ball", "Размер шарика", "float", 11, 4, 26, 0.5),
+        P("grav", "Гравитация", "int", 800, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 420, 150, 900, 10),
+        P("brk", "Разрушение", "select", "shards", options=BREAK_OPTS),
+    ]
+
+    def reset(self):
+        p, k = self.p, self.k
+        n = int(p["layers"])
+        lo, hi = min(p["inner"], p["outer"] - 10), p["outer"]
+        self.polys = [{"R": (lo + i * ((hi - lo) / max(1, n - 1))) * k, "a": self.rng.random() * TAU,
+                       "sp": (-1 if (i % 2 and p["alt"]) else 1) * (1 + i * 0.1), "t": i / max(1, n),
+                       "alive": True} for i in range(n)]
+        self.balls.append(self.new_ball(x=self.C[0], y=self.C[1]))
+
+    def edges(self, poly):
+        n = int(self.p["sides"])
+        C, R, a = self.C, poly["R"], poly["a"]
+        pts = [(C[0] + math.cos(a + i * TAU / n) * R, C[1] + math.sin(a + i * TAU / n) * R) for i in range(n + 1)]
+        g = self.p["gap"]
+        out = []
+        for i in range(n):
+            (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+            if i == 0:
+                u0, u1 = (1 - g) / 2, (1 + g) / 2
+                out.append((x0, y0, x0 + (x1 - x0) * u0, y0 + (y1 - y0) * u0))
+                out.append((x0 + (x1 - x0) * u1, y0 + (y1 - y0) * u1, x1, y1))
+            else:
+                out.append((x0, y0, x1, y1))
+        return out
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        rot = math.radians(p["rot"])
+        for poly in self.polys:
+            poly["a"] += rot * poly["sp"] * dt
+        for b in self.balls:
+            self.move(b, dt)
+            poly = next((q for q in self.polys if q["alive"]), None)
+            if poly:
+                r0 = b["r"]
+                b["r"] = r0 + p["thick"] * k / 2
+                for e in self.edges(poly):
+                    if self.segment(b, *e):
+                        self.ping()
+                b["r"] = r0
+                if math.hypot(b["x"] - C[0], b["y"] - C[1]) > poly["R"] + b["r"]:
+                    poly["alive"] = False
+                    self.count += 1
+                    self.break_fx(C[0], C[1], poly["R"] * 0.9, self.col(poly["t"]), p["brk"])
+            elif self.reset_at is None:
+                self.reset_at = self.t + 2.5
+            self.walls(b)
+
+    def paint(self, ctx):
+        k = self.k
+        for poly in self.polys:
+            if not poly["alive"]:
+                continue
+            ctx.new_path()
+            for x0, y0, x1, y1 in self.edges(poly):
+                ctx.move_to(x0, y0)
+                ctx.line_to(x1, y1)
+            self.stroke_glow(ctx, self.col(poly["t"]), self.p["thick"] * k)
+
+    def info(self):
+        return f"Осталось: {sum(q['alive'] for q in self.polys)}"
+
+
+class Grow(Base):
+    ID = "grow"
+    NAME = "Растущий шар"
+    DESC = "Шарик растёт с каждым ударом о стенку. Задел лезвие — снова маленький, и шаров вдвое больше"
+    MAXB = 48
+    PARAMS = [
+        P("arena", "Размер арены", "int", 240, 150, 290),
+        P("shape", "Форма арены", "select", "0",
+          options=[["0", "Круг"], ["3", "Треугольник"], ["4", "Квадрат"], ["5", "Пятиугольник"], ["6", "Шестиугольник"]]),
+        P("arot", "Вращение арены, °/с", "int", 0, 0, 120),
+        P("ball", "Начальный размер", "float", 10, 3, 40, 0.5),
+        P("grow", "Прирост за удар, %", "float", 4, 1, 15, 0.5),
+        P("grav", "Гравитация", "int", 600, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 450, 150, 900, 10),
+        P("blades", "Лезвий на стенке", "int", 1, 0, 3),
+        P("bsize", "Размер лезвия", "int", 55, 25, 110),
+        P("bspeed", "Скорость лезвия, °/с", "int", 70, 10, 220, 5),
+        P("maxballs", "Максимум шаров", "int", 32, 2, 48),
+    ]
+
+    def reset(self):
+        self.ang = 0.0
+        self.bang = self.rng.random() * TAU
+        self.balls.append(self.new_ball())
+
+    def blade_r(self):
+        n = int(self.p["shape"])
+        R = self.p["arena"] * self.k
+        return R * (math.cos(math.pi / n) if n else 1)
+
+    def blades(self):
+        """Треугольные лезвия: широкой стороной лежат на внутренней стороне стенки, остриём к центру."""
+        p, k, C = self.p, self.k, self.C
+        Rb = self.blade_r()
+        h = p["bsize"] * k
+        half = math.asin(min(0.95, h * 0.62 / Rb))  # основание ~1.25 высоты
+        out = []
+        nb = int(p["blades"])
+        for i in range(nb):
+            a = self.bang + i * TAU / max(1, nb)
+            out.append([(C[0] + math.cos(a - half) * Rb, C[1] + math.sin(a - half) * Rb),
+                        (C[0] + math.cos(a + half) * Rb, C[1] + math.sin(a + half) * Rb),
+                        (C[0] + math.cos(a) * (Rb - h), C[1] + math.sin(a) * (Rb - h))])
+        return out
+
+    @staticmethod
+    def tri_dist(x, y, tri):
+        """Расстояние от точки до треугольника (0 — внутри)."""
+        (ax, ay), (bx, by), (cx, cy) = tri
+
+        def side(px, py, qx, qy):
+            return (qx - px) * (y - py) - (qy - py) * (x - px)
+        s1, s2, s3 = side(ax, ay, bx, by), side(bx, by, cx, cy), side(cx, cy, ax, ay)
+        if (s1 >= 0 and s2 >= 0 and s3 >= 0) or (s1 <= 0 and s2 <= 0 and s3 <= 0):
+            return 0.0
+        best = 1e18
+        for (px, py), (qx, qy) in (((ax, ay), (bx, by)), ((bx, by), (cx, cy)), ((cx, cy), (ax, ay))):
+            ex, ey = qx - px, qy - py
+            u = max(0.0, min(1.0, ((x - px) * ex + (y - py) * ey) / (ex * ex + ey * ey or 1)))
+            best = min(best, math.hypot(x - px - ex * u, y - py - ey * u))
+        return best
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        n = int(p["shape"])
+        self.ang += math.radians(p["arot"]) * dt
+        self.bang += math.radians(p["bspeed"]) * dt
+        blades = self.blades() if int(p["blades"]) else []
+        born = []
+        lim = R * (math.cos(math.pi / n) if n else 1) - 6 * k
+        for b in self.balls:
+            self.move(b, dt)
+            hit = False
+            if n == 0:
+                hit = self.inside_circle(b, C[0], C[1], R)
+            else:
+                pts = [(C[0] + math.cos(self.ang + i * TAU / n - math.pi / 2) * R,
+                        C[1] + math.sin(self.ang + i * TAU / n - math.pi / 2) * R) for i in range(n + 1)]
+                for i in range(n):
+                    hit |= self.segment(b, *pts[i], *pts[i + 1])
+                if math.hypot(b["x"] - C[0], b["y"] - C[1]) > R:  # на всякий случай: не дать вылететь
+                    b["x"], b["y"] = C[0], C[1]
+            if hit:
+                self.ping()
+                b["r"] = min(lim * 0.97, b["r"] * (1 + p["grow"] / 100))
+                self.burst(b["x"], b["y"], self.col(b["r"] / R), 6, 120)
+            if b["cd"] <= 0:
+                for tri in blades:
+                    if self.tri_dist(b["x"], b["y"], tri) < b["r"]:
+                        self.cut(b, born)
+                        break
+            if b["r"] >= lim * 0.97 and self.reset_at is None:
+                self.reset_at = self.t + 1.5
+                self.burst(C[0], C[1], self.col(0.5), 120, 500)
+        self.balls += born
+
+    def cut(self, b, born):
+        """Лезвие задело шар: он снова начального размера, и шаров становится вдвое больше."""
+        p, k, C = self.p, self.k, self.C
+        self.burst(b["x"], b["y"], (1, 1, 1), 18, 260, kind=1)
+        self.events.append((self.t, 880))
+        self.score += 1
+        b["r"] = p["ball"] * k
+        b["cd"] = 0.5
+        to_c = math.atan2(C[1] - b["y"], C[0] - b["x"])  # отбрасываем к центру, подальше от лезвия
+        sp = max(math.hypot(b["vx"], b["vy"]), p["speed"] * k)
+        b["vx"], b["vy"] = math.cos(to_c - 0.4) * sp, math.sin(to_c - 0.4) * sp
+        if len(self.balls) + len(born) < min(self.MAXB, int(p["maxballs"])):
+            nb = dict(b)
+            nb["tr"] = []
+            nb["c"] = b["c"] + 0.15
+            nb["vx"], nb["vy"] = math.cos(to_c + 0.4) * sp, math.sin(to_c + 0.4) * sp
+            born.append(nb)
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k + 3 * k
+        n = int(p["shape"])
+        ctx.new_path()
+        if n == 0:
+            ctx.arc(C[0], C[1], R, 0, TAU)
+        else:
+            for i in range(n + 1):
+                a = self.ang + i * TAU / n - math.pi / 2
+                ctx.line_to(C[0] + math.cos(a) * R, C[1] + math.sin(a) * R)
+        self.stroke_glow(ctx, self.col(0.6), 6 * k)
+        if int(p["blades"]):
+            chroma = p["palette"] == "chroma"
+            for tri in self.blades():
+                ctx.new_path()
+                for x, y in tri:
+                    ctx.line_to(x, y)
+                ctx.close_path()
+                if chroma:
+                    ctx.set_source_rgb(*self.col(0))
+                    ctx.fill()
+                    continue
+                g = cairo.LinearGradient(*tri[2], (tri[0][0] + tri[1][0]) / 2, (tri[0][1] + tri[1][1]) / 2)
+                g.add_color_stop_rgb(0, 0.97, 0.97, 1)
+                g.add_color_stop_rgb(1, 0.45, 0.48, 0.55)
+                ctx.set_source(g)
+                ctx.fill_preserve()
+                ctx.set_source_rgb(*self.col(self.t * 0.1))
+                ctx.set_line_width(2.5 * k)
+                ctx.stroke()
+
+    def ball_rgb(self, b):
+        if self.p["ball_color"] == "white":
+            return self.col(b["r"] / (self.p["arena"] * self.k))
+        return super().ball_rgb(b)
+
+    def info(self):
+        if not self.balls:
+            return ""
+        big = max(b["r"] for b in self.balls)
+        return f"Размер: {round(big / self.k)} · шаров: {len(self.balls)}"
+
+
+class Breaker(Base):
+    ID = "breaker"
+    NAME = "Разбивалка"
+    DESC = "Шарики разбивают мозаику из ячеек внутри круга"
+    PARAMS = [
+        P("arena", "Размер арены", "int", 240, 150, 290),
+        P("cell", "Размер ячейки", "float", 18, 8, 40, 1),
+        P("cshape", "Форма ячеек", "select", "hex",
+          options=[["hex", "Шестиугольники"], ["square", "Квадраты"], ["circle", "Кружки"]]),
+        P("pattern", "Узор", "select", "0",
+          options=[["0", "Полосы"], ["1", "Спираль"], ["2", "Кольца"], ["3", "Радуга по кругу"]]),
+        P("balls", "Шариков", "int", 2, 1, 8),
+        P("ball", "Размер шарика", "float", 10, 4, 24, 0.5),
+        P("grav", "Гравитация", "int", 0, 0, 1500, 10),
+        P("speed", "Скорость шарика", "int", 500, 150, 900, 10),
+        P("pierce", "Прожигают насквозь", "bool", True),
+    ]
+    MAXB = 24
+
+    def reset(self):
+        p, k, C = self.p, self.k, self.C
+        s = p["cell"] * k
+        R = p["arena"] * k
+        pat = int(p["pattern"])
+        hexg = p["cshape"] == "hex"
+        self.cells = []
+        j, y = 0, -R
+        while y <= R:
+            xx = -R + ((j % 2) * s / 2 if hexg else 0)
+            while xx <= R:
+                d = math.hypot(xx, y)
+                if d <= R - s * 0.7:
+                    if pat == 0:
+                        t = math.floor((y + R) / (2 * R) * 7) / 7
+                    elif pat == 1:
+                        t = math.atan2(y, xx) / TAU + d / R * 0.8
+                    elif pat == 2:
+                        t = math.floor(d / R * 6) / 6
+                    else:
+                        t = math.atan2(y, xx) / TAU + 0.5
+                    self.cells.append([C[0] + xx, C[1] + y, t, True, -1.0])
+                xx += s
+            j += 1
+            y += s * (0.866 if hexg else 1)
+        for _ in range(int(p["balls"])):
+            b = self.new_ball(x=C[0] + (self.rng.random() - 0.5) * 20 * k, y=C[1] - R + 5 * k + p["ball"] * k)
+            self.cells = [c for c in self.cells if math.hypot(c[0] - b["x"], c[1] - b["y"]) > b["r"] + s]
+            self.balls.append(b)
+        self.gs = s * 2  # сетка корзин — чтобы не перебирать все ячейки для каждого шарика
+        self.grid = {}
+        for c in self.cells:
+            self.grid.setdefault((int(c[0] // self.gs), int(c[1] // self.gs)), []).append(c)
+
+    def near(self, x, y, rad):
+        g = self.gs
+        for gx in range(int((x - rad) // g), int((x + rad) // g) + 1):
+            for gy in range(int((y - rad) // g), int((y + rad) // g) + 1):
+                yield from self.grid.get((gx, gy), ())
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        pierce = p["pierce"]
+        for b in self.balls:
+            self.move(b, dt)
+            if self.inside_circle(b, C[0], C[1], R):
+                self.ping()
+            lim = b["r"] + p["cell"] * k * 0.48
+            for c in self.near(b["x"], b["y"], lim):
+                if not c[3]:
+                    continue
+                ex, ey = b["x"] - c[0], b["y"] - c[1]
+                if ex * ex + ey * ey < lim * lim:
+                    c[3] = False
+                    c[4] = self.t
+                    self.count += 1
+                    if pierce:  # летит дальше и выжигает всё на пути
+                        if self.rng.random() < 0.35:
+                            self.burst(c[0], c[1], (1, 0.55 + 0.3 * self.fx.random(), 0.15), 2, 90)
+                    else:
+                        e = math.hypot(ex, ey) or 1
+                        self.reflect(b, -ex / e, -ey / e)
+                        self.burst(c[0], c[1], self.col(c[2]), 4, 140)
+                    self.ping()
+        if self.reset_at is None and self.count >= len(self.cells):
+            self.reset_at = self.t + 2
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        self.arc(ctx, C[0], C[1], p["arena"] * k + 3 * k, 0, TAU, self.col(0.6), 6 * k)
+        s = p["cell"] * k * 0.5 * 0.98
+        sh = p["cshape"]
+        chroma = p["palette"] == "chroma"
+        for c in self.cells:
+            burn = self.t - c[4] if not c[3] and c[4] >= 0 else None
+            if c[3] or (burn is not None and burn < 0.7 and not chroma):
+                if c[3]:
+                    ctx.set_source_rgb(*self.col(c[2]))
+                else:  # выгорает: белое → оранжевое → тёмно-красное → гаснет
+                    q = burn / 0.7
+                    ctx.set_source_rgba(1, max(0.0, 0.9 - q * 1.1), max(0.0, 0.5 - q * 1.5), 1 - q)
+                ctx.new_path()
+                if sh == "hex":
+                    for i in range(6):
+                        a = i / 6 * TAU + math.pi / 6
+                        ctx.line_to(c[0] + math.cos(a) * s, c[1] + math.sin(a) * s)
+                    ctx.close_path()
+                elif sh == "square":
+                    ctx.rectangle(c[0] - s * 0.95, c[1] - s * 0.95, s * 1.9, s * 1.9)
+                else:
+                    ctx.arc(c[0], c[1], s * 0.9, 0, TAU)
+                ctx.fill()
+
+    def info(self):
+        return f"Разбито: {self.count} / {len(self.cells)}"
+
+
+class Multiply(Base):
+    ID = "multiply"
+    NAME = "Размножайки"
+    DESC = "Шарик вылетел из кольца через проход — вместо него появляются новые"
+    PARAMS = [
+        P("arena", "Радиус кольца", "int", 240, 120, 290),
+        P("gap", "Размер прохода, °", "int", 35, 10, 120),
+        P("rot", "Вращение, °/с", "int", 50, 0, 240),
+        P("thick", "Толщина кольца", "float", 8, 2, 20, 0.5),
+        P("spawn", "Сколько новых за вылет", "int", 2, 1, 4),
+        P("start", "Шариков в начале", "int", 3, 1, 10),
+        P("max", "Максимум шариков", "int", 400, 30, 800, 10),
+        P("ball", "Размер шарика", "float", 8, 3, 20, 0.5),
+        P("grav", "Гравитация", "int", 500, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 350, 150, 900, 10),
+    ]
+
+    def reset(self):
+        self.ring = {"a": 0.0, "g": self.rng.random() * TAU}
+        for _ in range(int(self.p["start"])):
+            self.balls.append(self.new_ball())
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        R, TH = p["arena"] * k, p["thick"] * k
+        self.ring["a"] += math.radians(p["rot"]) * dt
+        keep = []
+        for b in self.balls:
+            self.move(b, dt)
+            dx, dy = b["x"] - C[0], b["y"] - C[1]
+            d = math.hypot(dx, dy) or 1
+            nx, ny = dx / d, dy / d
+            if d - b["r"] > R + TH / 2 or b["y"] > self.H + b["r"]:
+                self.count += 1
+                self.burst(b["x"], b["y"], self.col(self.count * 0.07), 8, 200)
+                self.ping()
+                for _ in range(int(p["spawn"])):
+                    if len(keep) + len(self.balls) < p["max"]:
+                        keep.append(self.new_ball(c=self.count * 0.07))
+                continue
+            inner = R - TH / 2
+            if d + b["r"] > inner:
+                a = (math.atan2(dy, dx) - self.ring["a"] - self.ring["g"]) % TAU
+                a = abs(a - TAU if a > math.pi else a)
+                half = p["gap"] * math.pi / 360 - b["r"] / R * 0.8
+                if a >= half:
+                    if d < R:
+                        if self.reflect(b, nx, ny):
+                            self.ping()
+                        kk = inner - b["r"]
+                    else:
+                        kk = R + TH + b["r"] + 1
+                    b["x"], b["y"] = C[0] + nx * kk, C[1] + ny * kk
+            keep.append(b)
+        self.balls = keep[: int(p["max"])]
+        if not self.balls and self.reset_at is None:
+            self.reset_at = self.t + 1
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        half = p["gap"] * math.pi / 360
+        a0 = self.ring["a"] + self.ring["g"]
+        self.arc(ctx, C[0], C[1], p["arena"] * k, a0 + half, a0 - half + TAU, self.col(self.t * 0.05), p["thick"] * k)
+
+    def ball_rgb(self, b):
+        if self.p["ball_color"] == "white" and len(self.balls) > 20:
+            return self.col(b["c"])
+        return super().ball_rgb(b)
+
+    def info(self):
+        return f"Шариков: {len(self.balls)}"
+
+
+class Traps(Base):
+    ID = "traps"
+    NAME = "Ловушки-размножители"
+    DESC = "Две дуги на общей оси крутятся навстречу; заскочил в ловушку — шарик размножается"
+    PARAMS = [
+        P("arena", "Размер арены", "int", 250, 160, 290),
+        P("trap", "Радиус ловушек", "int", 80, 40, 130),
+        P("sep", "Расстояние между ловушками", "int", 60, 20, 120),
+        P("span", "Длина дуги, °", "int", 250, 180, 320),
+        P("rot", "Вращение ловушек, °/с", "int", 90, 0, 300),
+        P("thick", "Толщина", "float", 6, 2, 16, 0.5),
+        P("max", "Максимум шариков", "int", 120, 10, 400, 5),
+        P("ball", "Размер шарика", "float", 7, 3, 18, 0.5),
+        P("grav", "Гравитация", "int", 400, 0, 1500, 10),
+        P("speed", "Скорость шарика", "int", 380, 150, 900, 10),
+    ]
+
+    def reset(self):
+        self.rot = 0.0
+        self.balls.append(self.new_ball(x=self.C[0], y=self.C[1] - self.p["arena"] * self.k * 0.7))
+
+    def traps_geo(self):
+        p, k, C = self.p, self.k, self.C
+        s = p["sep"] * k
+        gap = math.radians(360 - p["span"])
+        # левая ловушка открыта вправо (к центру), правая — влево; крутятся навстречу
+        return [(C[0] - s, C[1], p["trap"] * k, self.rot, gap), (C[0] + s, C[1], p["trap"] * k, math.pi - self.rot, gap)]
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        self.rot += math.radians(p["rot"]) * dt
+        TH = p["thick"] * k
+        traps = self.traps_geo()
+        new = []
+        for b in self.balls:
+            self.move(b, dt)
+            if self.inside_circle(b, C[0], C[1], p["arena"] * k):
+                self.ping()
+            inside = 0
+            for ax, ay, ra, a0, gap in traps:
+                dx, dy = b["x"] - ax, b["y"] - ay
+                d = math.hypot(dx, dy) or 1
+                if d < ra:
+                    inside += 1
+                if abs(d - ra) < b["r"] + TH / 2:
+                    ang = (math.atan2(dy, dx) - a0) % TAU
+                    if gap / 2 < ang < TAU - gap / 2:  # попали в саму дугу, а не в проём
+                        ux, uy = dx / d, dy / d
+                        if d < ra:
+                            kk = ra - TH / 2 - b["r"]
+                            hit = self.reflect(b, ux, uy)
+                        else:
+                            kk = ra + TH / 2 + b["r"]
+                            hit = self.reflect(b, -ux, -uy)
+                        b["x"], b["y"] = ax + ux * kk, ay + uy * kk
+                        if hit:
+                            self.ping()
+            in_lens = inside >= 1  # заскочил в ловушку через проём
+            if in_lens and not b.get("lens") and b["cd"] <= 0 and len(self.balls) + len(new) < p["max"]:
+                nb = self.new_ball(x=b["x"], y=b["y"], c=b["c"] + 0.08)
+                nb["cd"] = b["cd"] = 0.5
+                new.append(nb)
+                self.count += 1
+                self.burst(b["x"], b["y"], self.col(b["c"]), 6, 150)
+                self.ping(idx=self.count)
+            b["lens"] = in_lens
+        self.balls.extend(new)
+        if len(self.balls) >= p["max"] and self.reset_at is None:
+            self.reset_at = self.t + 4
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        self.arc(ctx, C[0], C[1], p["arena"] * k + 3 * k, 0, TAU, self.col(0.6), 5 * k)
+        for i, (ax, ay, ra, a0, gap) in enumerate(self.traps_geo()):
+            self.arc(ctx, ax, ay, ra, a0 + gap / 2, a0 + TAU - gap / 2, self.col(0.15 + i * 0.4), p["thick"] * k)
+
+    def info(self):
+        return f"Шариков: {len(self.balls)}"
+
+
+class Spikes(Base):
+    ID = "spikes"
+    NAME = "Шахта с шипами"
+    DESC = "Фигуры падают между шипами; вылетела через выход — сверху две новые"
+    PARAMS = [
+        P("width", "Ширина шахты", "int", 300, 160, 440, 5),
+        P("length", "Длина шахты", "int", 470, 280, 560, 5),
+        P("teeth", "Шипов на стене", "int", 5, 2, 10),
+        P("depth", "Глубина шипов", "int", 45, 10, 90),
+        P("hole", "Ширина выхода", "int", 60, 30, 140),
+        P("figure", "Фигуры", "select", "triangle",
+          options=[["triangle", "Треугольники"], ["square", "Квадраты"], ["circle", "Кружки"], ["star", "Звёзды"],
+                   ["mix", "Вперемешку"]]),
+        P("ball", "Размер фигур", "float", 11, 5, 26, 0.5),
+        P("spawn", "Сколько новых за вылет", "int", 2, 1, 4),
+        P("max", "Максимум фигур", "int", 60, 5, 250, 5),
+        P("bounce", "Упругость", "float", 0.75, 0.3, 1.0, 0.05),
+        P("grav", "Гравитация", "int", 700, 100, 2000, 10),
+        P("speed", "Начальный толчок", "int", 250, 0, 700, 10),
+    ]
+
+    FIGS = ["triangle", "square", "circle", "star"]
+
+    def geo(self):
+        p, k, C = self.p, self.k, self.C
+        w, L, n, dep = p["width"] * k, p["length"] * k, int(p["teeth"]), p["depth"] * k
+        hole = min(max(p["hole"], p["ball"] * 3) * k, w * 0.8)
+        top = C[1] - L / 2
+        fh = min(90 * k, L * 0.25)
+        body = L - fh
+        h = body / n
+        x0, x1 = C[0] - w / 2, C[0] + w / 2
+        left = [(x0, top)]
+        right = [(x1, top)]
+        for i in range(n):
+            left += [(x0 + dep, top + h * (i + 0.5)), (x0, top + h * (i + 1))]
+            right += [(x1 - dep, top + h * (i + 0.5)), (x1, top + h * (i + 1))]
+        ybot = top + body
+        left.append((C[0] - hole / 2, ybot + fh))
+        right.append((C[0] + hole / 2, ybot + fh))
+        return left, right, top, ybot + fh, hole
+
+    def reset(self):
+        self.g = self.geo()
+        self.spawn_fig()
+
+    def spawn_fig(self):
+        p, k, C = self.p, self.k, self.C
+        fig = p["figure"] if p["figure"] != "mix" else self.rng.choice(self.FIGS)
+        b = self.new_ball(x=C[0] + (self.rng.random() - 0.5) * p["width"] * k * 0.35, y=self.g[2] + (p["ball"] + 6) * k,
+                          angle=self.rng.uniform(0, math.pi), speed=p["speed"] * self.rng.uniform(0.5, 1))
+        b["fig"] = fig
+        b["va"] = self.rng.uniform(-4, 4)
+        self.balls.append(b)
+
+    def update(self, dt):
+        p = self.p
+        left, right, top, yexit, hole = self.g
+        segs = [(left[i], left[i + 1]) for i in range(len(left) - 1)] + \
+               [(right[i], right[i + 1]) for i in range(len(right) - 1)] + [((left[0]), (right[0]))]
+        keep = []
+        spawn = 0
+        for b in self.balls:
+            self.move(b, dt)
+            for (ax, ay), (bx, by) in segs:
+                if self.segment(b, ax, ay, bx, by, rest=p["bounce"], keep=False, jitter=20):
+                    b["va"] = self.rng.uniform(-6, 6)
+                    if abs(b["vx"]) + abs(b["vy"]) > 150 * self.k:
+                        self.ping()
+            if b["y"] - b["r"] > yexit:
+                self.count += 1
+                self.burst(b["x"], yexit, self.col(b["c"]), 10, 160)
+                self.events.append((self.t, 1568))
+                spawn += int(p["spawn"])
+                continue
+            keep.append(b)
+        self.balls = keep
+        for _ in range(spawn):
+            if len(self.balls) < p["max"]:
+                self.spawn_fig()
+        if not self.balls:
+            self.spawn_fig()
+
+    def paint(self, ctx):
+        k = self.k
+        left, right, top, yexit, hole = self.g
+        for pts in (left, right):
+            ctx.new_path()
+            for x, y in pts:
+                ctx.line_to(x, y)
+            self.stroke_glow(ctx, self.col(0.15), 4 * k)
+        ctx.set_source_rgb(0.25, 0.95, 0.45)
+        ctx.rectangle(self.C[0] - hole / 2, yexit - 3 * k, hole, 7 * k)
+        ctx.fill()
+
+    def draw_ball_shape(self, ctx, b, c):
+        fig, r = b.get("fig", "circle"), b["r"]
+        ctx.save()
+        ctx.translate(b["x"], b["y"])
+        ctx.rotate(b["a"])
+        ctx.new_path()
+        if fig == "triangle":
+            for i in range(3):
+                a = i * TAU / 3 - math.pi / 2
+                ctx.line_to(math.cos(a) * r * 1.25, math.sin(a) * r * 1.25)
+            ctx.close_path()
+        elif fig == "square":
+            ctx.rectangle(-r * 0.9, -r * 0.9, r * 1.8, r * 1.8)
+        elif fig == "star":
+            for i in range(10):
+                a = i * TAU / 10 - math.pi / 2
+                rr = r * (1.3 if i % 2 == 0 else 0.55)
+                ctx.line_to(math.cos(a) * rr, math.sin(a) * rr)
+            ctx.close_path()
+        else:
+            ctx.arc(0, 0, r, 0, TAU)
+        ctx.restore()
+        ctx.set_source_rgb(*c)
+        ctx.fill()
+
+    def ball_rgb(self, b):
+        if self.p["ball_color"] == "white":
+            return self.col(b["c"])
+        return super().ball_rgb(b)
+
+    def info(self):
+        return f"Фигур: {len(self.balls)}"
+
+
+class Plinko(Base):
+    ID = "plinko"
+    NAME = "Множители x1–x4"
+    DESC = "Шарики падают сквозь гвоздики в лунки ×N — каждая лунка выпускает столько же новых сверху"
+    PARAMS = [
+        P("width", "Ширина поля", "int", 420, 260, 520, 5),
+        P("rows", "Рядов гвоздиков", "int", 9, 4, 16),
+        P("peg", "Размер гвоздиков", "float", 5, 2, 10, 0.5),
+        P("bins", "Лунок", "int", 7, 3, 11),
+        P("mult", "Множители", "select", "edges",
+          options=[["edges", "×4 по краям, ×1 в центре"], ["center", "×4 в центре, ×0 по краям"],
+                   ["random", "Случайные ×0…×4"]]),
+        P("max", "Максимум шариков", "int", 150, 10, 400, 5),
+        P("ball", "Размер шарика", "float", 7, 3, 14, 0.5),
+        P("bounce", "Упругость", "float", 0.55, 0.2, 0.95, 0.05),
+        P("grav", "Гравитация", "int", 900, 200, 2000, 10),
+        P("speed", "Начальная скорость", "int", 120, 0, 500, 10),
+    ]
+
+    def reset(self):
+        p, k, C = self.p, self.k, self.C
+        self.wB = p["width"] * k
+        self.x0, self.x1 = C[0] - self.wB / 2, C[0] + self.wB / 2
+        self.top = C[1] - 270 * k
+        self.binh = 70 * k
+        self.bottom = C[1] + 280 * k
+        nb = int(p["bins"])
+        m = p["mult"]
+        mid = (nb - 1) / 2
+        if m == "edges":
+            self.mults = [min(4, 1 + round(abs(i - mid) / max(1, mid) * 3)) for i in range(nb)]
+        elif m == "center":
+            self.mults = [max(0, 4 - round(abs(i - mid) / max(1, mid) * 4)) for i in range(nb)]
+        else:
+            self.mults = [self.rng.randint(0, 4) for _ in range(nb)]
+        rows = int(p["rows"])
+        self.py0 = self.top + 70 * k
+        self.dy = (self.bottom - self.binh - 30 * k - self.py0) / max(1, rows - 1)
+        need = (p["ball"] * 2 + p["peg"] * 2 + 8) * k  # просвет между гвоздиками больше шарика
+        dxmin = max(need, 2 * math.sqrt(max(0.0, need * need - self.dy * self.dy)))
+        self.cols = max(2, int(self.wB / dxmin))
+        self.dx = self.wB / self.cols
+        self.pegs = {}
+        for j in range(rows):
+            off = 0.5 if j % 2 else 0.0
+            for i in range(self.cols + 1):
+                x = self.x0 + (i + off) * self.dx
+                if self.x0 + 4 * k < x < self.x1 - 4 * k:
+                    self.pegs[(j, i)] = (x, self.py0 + j * self.dy)
+        self.lit = {}
+        self.balls.append(self.drop())
+
+    def drop(self):
+        p, k = self.p, self.k
+        b = self.new_ball(x=self.C[0] + self.rng.uniform(-0.15, 0.15) * self.wB, y=self.top + 20 * k,
+                          angle=self.rng.uniform(0.2, math.pi - 0.2), speed=p["speed"])
+        return b
+
+    def update(self, dt):
+        p, k = self.p, self.k
+        nb = len(self.mults)
+        bw = self.wB / nb
+        ybin = self.bottom - self.binh
+        rest = p["bounce"]
+        add = 0
+        keep = []
+        for b in self.balls:
+            self.move(b, dt)
+            j = round((b["y"] - self.py0) / self.dy)
+            for jj in (j - 1, j, j + 1):
+                off = 0.5 if jj % 2 else 0.0
+                i = round((b["x"] - self.x0) / self.dx - off)
+                for ii in (i - 1, i, i + 1):
+                    pg = self.pegs.get((jj, ii))
+                    if pg and self.outside_circle(b, pg[0], pg[1], p["peg"] * k, rest=rest, keep=False, jitter=40):
+                        self.lit[(jj, ii)] = self.t
+                        if abs(b["vy"]) > 120 * k:
+                            self.ping(idx=jj)
+            if abs(b["vx"]) + abs(b["vy"]) < 40 * k:  # не даём замереть на макушке гвоздика
+                b["vx"] += self.rng.choice((-1, 1)) * 60 * k
+            if b["x"] < self.x0 + b["r"]:
+                b["x"], b["vx"] = self.x0 + b["r"], abs(b["vx"]) * rest
+            if b["x"] > self.x1 - b["r"]:
+                b["x"], b["vx"] = self.x1 - b["r"], -abs(b["vx"]) * rest
+            if b["y"] > ybin:
+                for q in range(1, nb):
+                    self.segment(b, self.x0 + q * bw, ybin, self.x0 + q * bw, self.bottom, rest=rest, keep=False,
+                                 jitter=0)
+            if b["y"] + b["r"] > self.bottom - 4 * k:
+                q = max(0, min(nb - 1, int((b["x"] - self.x0) / bw)))
+                n = self.mults[q]
+                self.count += 1
+                self.burst(b["x"], self.bottom - 6 * k, self.col(q / nb), 6, 120)
+                self.events.append((self.t, SCALES["penta"][min(8, n * 2)]))
+                add += n
+                continue
+            keep.append(b)
+        self.balls = keep
+        for _ in range(add):
+            if len(self.balls) < p["max"]:
+                self.balls.append(self.drop())
+        if not self.balls:
+            if self.reset_at is None:
+                self.reset_at = self.t + 1.5
+
+    def paint(self, ctx):
+        p, k = self.p, self.k
+        for key, (x, y) in self.pegs.items():
+            lit = self.t - self.lit.get(key, -9) < 0.25
+            ctx.set_source_rgb(*(self.col(key[0] / 12) if lit else (0.75, 0.75, 0.85)))
+            ctx.new_path()
+            ctx.arc(x, y, p["peg"] * k * (1.4 if lit else 1), 0, TAU)
+            ctx.fill()
+        nb = len(self.mults)
+        bw = self.wB / nb
+        ybin = self.bottom - self.binh
+        ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        ctx.set_font_size(min(26 * k, bw * 0.45))
+        for q, m in enumerate(self.mults):
+            c = self.col(q / nb)
+            ctx.set_source_rgba(*c, 0.25)
+            ctx.rectangle(self.x0 + q * bw + 2 * k, ybin, bw - 4 * k, self.binh)
+            ctx.fill()
+            txt = f"×{m}"
+            ext = ctx.text_extents(txt)
+            ctx.set_source_rgb(*c)
+            ctx.move_to(self.x0 + q * bw + (bw - ext.x_advance) / 2, self.bottom - 12 * k)
+            ctx.show_text(txt)
+        ctx.new_path()
+        for q in range(nb + 1):
+            ctx.move_to(self.x0 + q * bw, ybin)
+            ctx.line_to(self.x0 + q * bw, self.bottom)
+        ctx.move_to(self.x0, self.bottom)
+        ctx.line_to(self.x1, self.bottom)
+        ctx.move_to(self.x0, self.top)
+        ctx.line_to(self.x0, ybin)
+        ctx.move_to(self.x1, self.top)
+        ctx.line_to(self.x1, ybin)
+        self.stroke_glow(ctx, self.col(0.6), 3 * k)
+
+    def ball_rgb(self, b):
+        if self.p["ball_color"] == "white" and len(self.balls) > 20:
+            return self.col(b["c"])
+        return super().ball_rgb(b)
+
+    def info(self):
+        return f"Шариков: {len(self.balls)}"
+
+
+class Pendulum(Base):
+    MULT = False
+    SCORE = "ВЗМАХОВ"
+    ID = "pendulum"
+    NAME = "Маятниковая волна"
+    DESC = "Шарики качаются по дугам с чуть разной скоростью и складываются в волны и узоры"
+    PARAMS = [
+        P("n", "Шариков", "int", 15, 5, 36),
+        P("cycle", "Полный цикл, сек", "int", 45, 15, 120),
+        P("base", "Колебаний у первого", "int", 20, 5, 40),
+        P("amp", "Размах, °", "int", 120, 20, 175),
+        P("layout", "Вид", "select", "arcs",
+          options=[["arcs", "Дуги (полукруги)"], ["circle", "Полные круги"], ["line", "Классика: нити сверху"]]),
+        P("rmin", "Внутренний радиус", "int", 50, 20, 150),
+        P("rmax", "Внешний радиус", "int", 280, 160, 290),
+        P("lanes", "Рисовать дорожки", "bool", True),
+        P("ball", "Размер шарика", "float", 9, 3, 20, 0.5),
+    ]
+
+    def reset(self):
+        n = int(self.p["n"])
+        self.balls = [self.new_ball(c=i / n) for i in range(n)]
+        self.prev = [None] * n
+
+    def pos(self, i):
+        p, k, C = self.p, self.k, self.C
+        n = len(self.balls)
+        w = TAU * (p["base"] + i) / p["cycle"]
+        r = (p["rmin"] + (p["rmax"] - p["rmin"]) * i / max(1, n - 1)) * k
+        if p["layout"] == "circle":
+            th = w * self.t / 4 + math.pi / 2
+            return C[0] + math.cos(th) * r, C[1] + math.sin(th) * r, math.sin(th * 2)
+        th = math.radians(p["amp"]) / 2 * math.cos(w * self.t)
+        if p["layout"] == "line":
+            top = C[1] - 280 * k
+            L = (p["rmin"] + (p["rmax"] - p["rmin"]) * (n - 1 - i) / max(1, n - 1)) * k * 1.9
+            return C[0] + math.sin(th) * L, top + math.cos(th) * L, th
+        return C[0] + math.sin(th) * r, self.arc_cy() + math.cos(th) * r, th
+
+    def arc_cy(self):
+        p, k = self.p, self.k
+        a = math.radians(p["amp"]) / 2
+        lo = math.cos(a) * p["rmin"] if a < math.pi / 2 else math.cos(a) * p["rmax"]
+        return self.C[1] - (p["rmax"] + lo) / 2 * k  # вся фигура по центру по высоте
+
+    def update(self, dt):
+        for i, b in enumerate(self.balls):
+            b["x"], b["y"], s = self.pos(i)
+            pv = self.prev[i]
+            if pv is not None and (pv < 0) != (s < 0):
+                self.ping(idx=i)
+                if self.p["glow"] > 0:
+                    self.burst(b["x"], b["y"], self.col(b["c"]), 2, 60)
+            self.prev[i] = s
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        n = len(self.balls)
+        if not p["lanes"]:
+            return
+        ctx.set_line_width(2 * k)
+        for i in range(n):
+            r = (p["rmin"] + (p["rmax"] - p["rmin"]) * i / max(1, n - 1)) * k
+            ctx.set_source_rgba(*self.col(i / n), 0.35)
+            ctx.new_path()
+            if p["layout"] == "circle":
+                ctx.arc(C[0], C[1], r, 0, TAU)
+            elif p["layout"] == "line":
+                b = self.balls[i]
+                ctx.move_to(C[0], C[1] - 280 * k)
+                ctx.line_to(b["x"], b["y"])
+            else:
+                a = math.radians(p["amp"]) / 2
+                ctx.arc(C[0], self.arc_cy(), r, math.pi / 2 - a, math.pi / 2 + a)
+            ctx.stroke()
+
+    def ball_rgb(self, b):
+        if self.p["ball_color"] == "white":
+            return self.col(b["c"])
+        return super().ball_rgb(b)
+
+
+class PaintWar(Base):
+    ID = "paintwar"
+    NAME = "Битва красок"
+    DESC = "Шарики-команды отбивают клетки и перекрашивают поле в свой цвет — кто захватит больше"
+    PARAMS = [
+        P("teams", "Команд", "select", "2", options=[["2", "Две"], ["3", "Три"], ["4", "Четыре"]]),
+        P("grid", "Клеток по стороне", "int", 24, 8, 50),
+        P("arena", "Размер поля", "int", 440, 280, 520, 5),
+        P("per", "Шариков у команды", "int", 1, 1, 4),
+        P("ball", "Размер шарика", "float", 9, 4, 20, 0.5),
+        P("speed", "Скорость шарика", "int", 420, 150, 900, 10),
+        P("round", "Скруглённые клетки", "bool", True),
+        P("score", "Показывать счёт", "bool", True),
+        P("pierce", "Прожигают насквозь", "bool", True),
+    ]
+    MAXB = 24
+
+    def reset(self):
+        p, k, C = self.p, self.k, self.C
+        self.flash = {}
+        n = int(p["grid"])
+        self.n = n
+        self.S = p["arena"] * k
+        self.x0, self.y0 = C[0] - self.S / 2, C[1] - self.S / 2
+        self.cs = self.S / n
+        T = int(p["teams"])
+        self.T = T
+        self.cells = []
+        for j in range(n):
+            row = []
+            for i in range(n):
+                if T == 2:
+                    t = 0 if i < n / 2 else 1
+                elif T == 3:
+                    a = (math.atan2(j - n / 2 + 0.5, i - n / 2 + 0.5) + math.pi) / TAU
+                    t = int(a * 3) % 3
+                else:
+                    t = (0 if i < n / 2 else 1) + (0 if j < n / 2 else 2)
+                row.append(t)
+            self.cells.append(row)
+        self.tc = [self.team_color(t) for t in range(T)]
+        centers = {2: [(0.25, 0.5), (0.75, 0.5)], 3: [(0.3, 0.3), (0.75, 0.5), (0.3, 0.75)],
+                   4: [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]}[T]
+        for t in range(T):
+            for q in range(int(p["per"])):
+                cx, cy = centers[t]
+                b = self.new_ball(x=self.x0 + self.S * cx + q * 5, y=self.y0 + self.S * cy + q * 5)
+                b["team"] = t
+                self.balls.append(b)
+
+    def team_color(self, t):
+        pal = self.p["palette"]
+        if pal == "custom" and self.T == 2:
+            return [self.c1, self.c2][t]
+        if pal in ("rainbow", "pastel"):
+            return self.col(t / self.T + 0.05)
+        # узкие палитры: берём их оттенок за основу и разносим команды по кругу цветов — чтобы различались
+        import colorsys
+        r, g, b = self.col(0.3)
+        h, l, sat = colorsys.rgb_to_hls(r, g, b)
+        return colorsys.hls_to_rgb((h + t / self.T) % 1, max(0.45, min(0.65, l)), max(0.7, sat))
+
+    def cell_at(self, x, y):
+        i, j = int((x - self.x0) / self.cs), int((y - self.y0) / self.cs)
+        if 0 <= i < self.n and 0 <= j < self.n:
+            return i, j
+        return None
+
+    def update(self, dt):
+        pierce = self.p["pierce"]
+        cs = self.cs
+        for b in self.balls:
+            self.move(b, dt, g=0)
+            r = b["r"]
+            if pierce:  # летит насквозь и перекрашивает (выжигает) всё под собой
+                i0, i1 = int((b["x"] - r - self.x0) // cs), int((b["x"] + r - self.x0) // cs)
+                j0, j1 = int((b["y"] - r - self.y0) // cs), int((b["y"] + r - self.y0) // cs)
+                lim = (r + cs * 0.35) ** 2
+                for j in range(max(0, j0), min(self.n, j1 + 1)):
+                    for i in range(max(0, i0), min(self.n, i1 + 1)):
+                        if self.cells[j][i] == b["team"]:
+                            continue
+                        ex = self.x0 + (i + 0.5) * cs - b["x"]
+                        ey = self.y0 + (j + 0.5) * cs - b["y"]
+                        if ex * ex + ey * ey < lim:
+                            self.cells[j][i] = b["team"]
+                            self.flash[(i, j)] = self.t
+                            self.count += 1
+                            self.ping(idx=b["team"] * 2 + (self.count % 2))
+            for dx, dy in (() if pierce else ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                c = self.cell_at(b["x"] + dx * r, b["y"] + dy * r)
+                if c and self.cells[c[1]][c[0]] != b["team"]:
+                    self.cells[c[1]][c[0]] = b["team"]
+                    self.count += 1
+                    if dx and dx * b["vx"] > 0:
+                        b["vx"] = -b["vx"]
+                    if dy and dy * b["vy"] > 0:
+                        b["vy"] = -b["vy"]
+                    self.ping(idx=b["team"] * 2 + (self.count % 2))
+            if b["x"] - r < self.x0:
+                b["x"], b["vx"] = self.x0 + r, abs(b["vx"])
+            if b["x"] + r > self.x0 + self.S:
+                b["x"], b["vx"] = self.x0 + self.S - r, -abs(b["vx"])
+            if b["y"] - r < self.y0:
+                b["y"], b["vy"] = self.y0 + r, abs(b["vy"])
+            if b["y"] + r > self.y0 + self.S:
+                b["y"], b["vy"] = self.y0 + self.S - r, -abs(b["vy"])
+            # чуть-чуть случайности, чтобы не застревали в одном ритме
+            if self.rng.random() < (0.01 if pierce else 0.002):
+                b["vx"] += (self.rng.random() - 0.5) * (120 if pierce else 40) * self.k
+            self.keep_speed(b)
+
+    def paint(self, ctx):
+        cs = self.cs
+        rnd = self.p["round"]
+        for j, row in enumerate(self.cells):
+            for i, t in enumerate(row):
+                ctx.set_source_rgb(*self.tc[t])
+                x, y = self.x0 + i * cs, self.y0 + j * cs
+                if rnd:
+                    ctx.new_path()
+                    ctx.arc(x + cs / 2, y + cs / 2, cs * 0.46, 0, TAU)
+                    ctx.fill()
+                else:
+                    ctx.rectangle(x + 0.5, y + 0.5, cs - 1, cs - 1)
+                    ctx.fill()
+        if self.flash and self.p["palette"] != "chroma":  # свежевыжженные клетки вспыхивают
+            for (i, j), t0 in list(self.flash.items()):
+                q = (self.t - t0) / 0.45
+                if q >= 1:
+                    del self.flash[(i, j)]
+                    continue
+                ctx.set_source_rgba(1, 0.95 - 0.4 * q, 0.7 - 0.6 * q, 0.75 * (1 - q))
+                x, y = self.x0 + i * cs, self.y0 + j * cs
+                ctx.rectangle(x, y, cs, cs)
+                ctx.fill()
+        if self.p["score"]:
+            cnt = [0] * self.T
+            for row in self.cells:
+                for t in row:
+                    cnt[t] += 1
+            ctx.select_font_face("Arial", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            ctx.set_font_size(28 * self.k)
+            parts = [str(c) for c in cnt]
+            total_w = sum(ctx.text_extents(x).x_advance for x in parts) + 30 * self.k * (len(parts) - 1)
+            x = (self.W - total_w) / 2
+            y = self.y0 + self.S + 36 * self.k
+            for t, txt in enumerate(parts):
+                ctx.set_source_rgb(*self.tc[t])
+                ctx.move_to(x, y)
+                ctx.show_text(txt)
+                x += ctx.text_extents(txt).x_advance + 30 * self.k
+
+    def draw_ball_shape(self, ctx, b, c):
+        ctx.new_path()
+        ctx.arc(b["x"], b["y"], b["r"], 0, TAU)
+        ctx.set_source_rgb(*self.tc[b["team"]])
+        ctx.fill_preserve()
+        ctx.set_source_rgb(1, 1, 1)
+        ctx.set_line_width(2.5 * self.k)
+        ctx.stroke()
+
+    def ball_rgb(self, b):
+        return self.tc[b["team"]]
+
+    def info(self):
+        return ""
+
+
+class Strings(Base):
+    ID = "strings"
+    NAME = "Струнная паутина"
+    DESC = "Шарик отскакивает от стенок, а точки ударов соединяются цветными нитями"
+    PARAMS = [
+        P("arena", "Размер арены", "int", 250, 150, 290),
+        P("mode", "Как соединять", "select", "prev",
+          options=[["prev", "С предыдущим ударом"], ["star", "С 6 последними"], ["center", "С центром"],
+                   ["ball", "Нити тянутся к шарику"]]),
+        P("lines", "Сколько нитей держать", "int", 120, 20, 600, 5),
+        P("width", "Толщина нитей", "float", 1.6, 0.5, 5, 0.1),
+        P("balls", "Шариков", "int", 1, 1, 4),
+        P("ball", "Размер шарика", "float", 10, 4, 24, 0.5),
+        P("grav", "Гравитация", "int", 700, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 450, 150, 900, 10),
+    ]
+
+    def reset(self):
+        self.hits = []
+        for i in range(int(self.p["balls"])):
+            self.balls.append(self.new_ball(c=i / max(1, self.p["balls"])))
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        for b in self.balls:
+            self.move(b, dt)
+            if self.inside_circle(b, C[0], C[1], R):
+                dx, dy = b["x"] - C[0], b["y"] - C[1]
+                d = math.hypot(dx, dy) or 1
+                self.hits.append((C[0] + dx / d * R, C[1] + dy / d * R, self.count * 0.013, b))
+                self.count += 1
+                self.ping()
+                del self.hits[:-int(p["lines"])]
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        self.arc(ctx, C[0], C[1], R + 3 * k, 0, TAU, self.col(self.count * 0.013), 4 * k)
+        ctx.set_line_width(p["width"] * k)
+        n = len(self.hits)
+        mode = p["mode"]
+        for i, (x, y, t, b) in enumerate(self.hits):
+            a = 0.25 + 0.75 * (i + 1) / n
+            ctx.set_source_rgba(*self.col(t), a)
+            ctx.new_path()
+            if mode == "center":
+                ctx.move_to(C[0], C[1])
+                ctx.line_to(x, y)
+            elif mode == "ball":
+                ctx.move_to(x, y)
+                ctx.line_to(b["x"], b["y"])
+            elif mode == "star":
+                for q in range(max(0, i - 6), i):
+                    ctx.move_to(self.hits[q][0], self.hits[q][1])
+                    ctx.line_to(x, y)
+            elif i:
+                ctx.move_to(self.hits[i - 1][0], self.hits[i - 1][1])
+                ctx.line_to(x, y)
+            ctx.stroke()
+
+    def info(self):
+        return f"Ударов: {self.count}"
+
+
+class Bubbles(Base):
+    ID = "bubbles"
+    NAME = "Деление пузырей"
+    DESC = "Шарик бьёт пузыри: большой делится на маленькие, самые маленькие лопаются"
+    PARAMS = [
+        P("arena", "Размер арены", "int", 250, 150, 290),
+        P("start", "Пузырей в начале", "int", 2, 1, 6),
+        P("size", "Размер первых пузырей", "int", 70, 30, 120),
+        P("minr", "Лопаются, если меньше", "int", 14, 6, 40),
+        P("split", "Делится на", "int", 2, 2, 4),
+        P("bspeed", "Скорость пузырей", "int", 90, 0, 300),
+        P("ball", "Размер шарика", "float", 9, 4, 20, 0.5),
+        P("grav", "Гравитация", "int", 600, 0, 2000, 10),
+        P("speed", "Скорость шарика", "int", 450, 150, 900, 10),
+    ]
+
+    def reset(self):
+        p, k, C = self.p, self.k, self.C
+        self.bub = []
+        R = p["arena"] * k
+        for i in range(int(p["start"])):
+            a = i / max(1, p["start"]) * TAU + 0.3
+            self.add_bubble(C[0] + math.cos(a) * R * 0.45, C[1] + math.sin(a) * R * 0.45, p["size"] * k, i * 0.2)
+        self.balls.append(self.new_ball(x=C[0], y=C[1] - R * 0.8))
+
+    def add_bubble(self, x, y, r, t):
+        a = self.rng.random() * TAU
+        v = self.p["bspeed"] * self.k
+        self.bub.append({"x": x, "y": y, "r": r, "vx": math.cos(a) * v, "vy": math.sin(a) * v, "t": t, "hit": 0.0})
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        for q in self.bub:
+            q["x"] += q["vx"] * dt
+            q["y"] += q["vy"] * dt
+            q["hit"] = max(0.0, q["hit"] - dt)
+            dx, dy = q["x"] - C[0], q["y"] - C[1]
+            d = math.hypot(dx, dy) or 1
+            if d + q["r"] > R:
+                nx, ny = dx / d, dy / d
+                vn = q["vx"] * nx + q["vy"] * ny
+                if vn > 0:
+                    q["vx"] -= 2 * vn * nx
+                    q["vy"] -= 2 * vn * ny
+                kk = max(0, R - q["r"])
+                q["x"], q["y"] = C[0] + nx * kk, C[1] + ny * kk
+        for b in self.balls:
+            self.move(b, dt)
+            if self.inside_circle(b, C[0], C[1], R):
+                self.ping()
+            for q in list(self.bub):
+                if q["hit"] > 0:
+                    continue
+                if self.outside_circle(b, q["x"], q["y"], q["r"]):
+                    self.count += 1
+                    self.bub.remove(q)
+                    nr = q["r"] * (0.75 if p["split"] == 2 else 0.62)
+                    if nr < p["minr"] * k:
+                        self.burst(q["x"], q["y"], self.col(q["t"]), 24, 220)
+                        self.events.append((self.t, 1568))
+                    else:
+                        self.burst(q["x"], q["y"], self.col(q["t"]), 8, 120)
+                        self.ping()
+                        for i in range(int(p["split"])):
+                            a = i / p["split"] * TAU + self.rng.random()
+                            self.add_bubble(q["x"] + math.cos(a) * nr * 0.6, q["y"] + math.sin(a) * nr * 0.6, nr,
+                                            q["t"] + 0.12)
+                            self.bub[-1]["hit"] = 0.25
+                            self.bub[-1]["vx"] += math.cos(a) * 120 * k
+                            self.bub[-1]["vy"] += math.sin(a) * 120 * k
+                    break
+        if not self.bub and self.reset_at is None:
+            self.reset_at = self.t + 2
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        self.arc(ctx, C[0], C[1], p["arena"] * k + 3 * k, 0, TAU, self.col(0.6), 5 * k)
+        for q in self.bub:
+            c = self.col(q["t"])
+            ctx.new_path()
+            ctx.arc(q["x"], q["y"], q["r"], 0, TAU)
+            ctx.set_source_rgba(*c, 0.25)
+            ctx.fill_preserve()
+            ctx.set_source_rgb(*c)
+            ctx.set_line_width(3 * k)
+            ctx.stroke()
+            ctx.set_source_rgba(1, 1, 1, 0.6)
+            ctx.new_path()
+            ctx.arc(q["x"] - q["r"] * 0.35, q["y"] - q["r"] * 0.35, q["r"] * 0.18, 0, TAU)
+            ctx.fill()
+
+    def info(self):
+        return f"Пузырей: {len(self.bub)}"
+
+
+class Spiro(Base):
+    MULT = False
+    SCORE = "ОБОРОТОВ"
+    ID = "spiro"
+    NAME = "Спирограф"
+    DESC = "Вращающиеся рычаги рисуют светящийся узор, который никогда не повторяется"
+    PARAMS = [
+        P("arms", "Рычагов", "int", 3, 2, 4),
+        P("l1", "Длина 1", "int", 130, 40, 200),
+        P("l2", "Длина 2", "int", 80, 20, 160),
+        P("l3", "Длина 3", "int", 40, 10, 120),
+        P("s1", "Скорость 1", "float", 1.0, -3, 3, 0.05),
+        P("s2", "Скорость 2", "float", -2.3, -8, 8, 0.05),
+        P("s3", "Скорость 3", "float", 5.1, -12, 12, 0.05),
+        P("tail", "Длина следа, сек", "float", 8, 1, 30, 0.5),
+        P("width", "Толщина линии", "float", 3, 1, 8, 0.5),
+        P("showarms", "Показывать рычаги", "bool", True),
+    ]
+
+    def reset(self):
+        self.pts = []
+        self.lastturn = 0
+
+    def arms_pts(self):
+        p, k, C = self.p, self.k, self.C
+        ls = [p["l1"], p["l2"], p["l3"], p["l3"] * 0.6][: int(p["arms"])]
+        ss = [p["s1"], p["s2"], p["s3"], -p["s3"] * 1.7][: int(p["arms"])]
+        x, y = C
+        out = [(x, y)]
+        for L, sp in zip(ls, ss):
+            a = self.t * sp - math.pi / 2
+            x += math.cos(a) * L * k
+            y += math.sin(a) * L * k
+            out.append((x, y))
+        return out
+
+    def update(self, dt):
+        pts = self.arms_pts()
+        self.pts.append((pts[-1][0], pts[-1][1], self.t))
+        cut = self.t - self.p["tail"]
+        while self.pts and self.pts[0][2] < cut:
+            self.pts.pop(0)
+        turn = int(self.t * abs(self.p["s1"]) / TAU * 4)
+        if turn != self.lastturn:
+            self.lastturn = turn
+            self.ping()
+
+    def paint(self, ctx):
+        p, k = self.p, self.k
+        n = len(self.pts)
+        step = max(1, n // 900)
+        ctx.set_line_width(p["width"] * k)
+        for i in range(step, n, step):
+            x0, y0, t0 = self.pts[i - step]
+            x1, y1, t1 = self.pts[i]
+            ctx.set_source_rgba(*self.col(t1 * 0.05), 0.15 + 0.85 * i / n)
+            ctx.new_path()
+            ctx.move_to(x0, y0)
+            ctx.line_to(x1, y1)
+            ctx.stroke()
+        pts = self.arms_pts()
+        if p["showarms"]:
+            ctx.set_source_rgba(1, 1, 1, 0.45)
+            ctx.set_line_width(2 * k)
+            ctx.new_path()
+            for x, y in pts:
+                ctx.line_to(x, y)
+            ctx.stroke()
+            for x, y in pts[:-1]:
+                ctx.new_path()
+                ctx.arc(x, y, 4 * k, 0, TAU)
+                ctx.fill()
+        x, y = pts[-1]
+        c = self.col(self.t * 0.05)
+        if p["glow"] > 0:
+            ctx.set_source_rgba(*c, 0.3 * p["glow"])
+            ctx.new_path()
+            ctx.arc(x, y, 14 * k, 0, TAU)
+            ctx.fill()
+        ctx.set_source_rgb(1, 1, 1)
+        ctx.new_path()
+        ctx.arc(x, y, 6 * k, 0, TAU)
+        ctx.fill()
+
+
+CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Spikes, Plinko, Pendulum,
+                              PaintWar, Strings, Bubbles, Spiro)}
+PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}
+PRESETS = {k: {d["id"]: d["default"] for d in c.PARAMS} for k, c in CLASSES.items()}  # совместимость
+
+
+def schema(preset):
+    c = CLASSES[preset]
+    return {"id": preset, "name": c.NAME, "desc": c.DESC, "params": c.PARAMS, "common": COMMON,
+            "dramap": DRAMA_PARAMS}
+
+
+def defaults(preset):
+    c = CLASSES[preset]
+    return {d["id"]: d["default"] for d in c.PARAMS + COMMON + DRAMA_PARAMS}
+
+
+def _coerce(d, v):
+    t = d["type"]
+    try:
+        if t == "int":
+            return int(round(float(v)))
+        if t == "float":
+            return float(v)
+        if t == "bool":
+            return v in (True, 1, "1", "true", "on", "True")
+        return str(v)
+    except (TypeError, ValueError):
+        return d["default"]
+
+
+def randomize(preset, rng=None, palettes=None):
+    """Случайные значения всех настроек (кроме помеченных rand=False)."""
+    rng = rng or random.Random()
+    out = defaults(preset)
+    for d in CLASSES[preset].PARAMS + COMMON:
+        if not d.get("rand", True):
+            continue
+        t = d["type"]
+        if t in ("int", "float"):
+            lo, hi = d["min"], d["max"]
+            v = rng.uniform(lo, hi)
+            # чаще ближе к стандартному значению, чтобы не было совсем странных сочетаний
+            v = (v + d["default"]) / 2 if rng.random() < 0.6 else v
+            out[d["id"]] = int(round(v)) if t == "int" else round(v / d["step"]) * d["step"]
+        elif t == "select":
+            opts = [o[0] for o in d["options"]]
+            if d["id"] == "palette":
+                if palettes:
+                    opts = [o for o in opts if o in palettes] or opts
+                elif "chroma" in opts:  # хромакей — только когда выбран явно (нужны фото/видео для стенок)
+                    opts.remove("chroma")
+            out[d["id"]] = rng.choice(opts)
+        elif t == "bool":
+            out[d["id"]] = rng.random() < 0.5
+        elif t == "color":
+            out[d["id"]] = rgb2hex(hsl(rng.random() * 360, 85, 60))
+    if preset in ("rings", "polygons") and out.get("inner", 0) > out.get("outer", 1) - 40:
+        out["inner"] = max(25, out["outer"] - 150)
+    out["trail"] = rng.choice(["none", "none", "short", "long", "rings"])
+    return out
+
+
+def jitter(preset, params, rng=None, amount=0.15):
+    """Небольшие случайные отклонения числовых настроек шаблона — чтобы ролики не повторялись."""
+    rng = rng or random.Random()
+    out = dict(params)
+    for d in CLASSES[preset].PARAMS:
+        if d["type"] in ("int", "float") and d["id"] in out and d.get("rand", True):
+            v = float(out[d["id"]]) * rng.uniform(1 - amount, 1 + amount)
+            v = max(d["min"], min(d["max"], v))
+            out[d["id"]] = int(round(v)) if d["type"] == "int" else v
+    return out
+
+
+def make(preset, W=1080, H=960, params=None, seed=None):
+    return CLASSES[preset](W, H, params, seed)
+
+
+# совместимость со старым кодом: Sim(preset, W, H, params, palette, seed)
+def Sim(preset="rings", W=1080, H=960, params=None, palette=None, seed=None):
+    params = dict(params or {})
+    if palette:
+        params.setdefault("palette", palette)
+    return make(preset, W, H, params, seed)
+
+
+def render(out_path, preset="rings", seconds=30, fps=30, W=1080, H=960, params=None,
+           palette=None, seed=None, ffmpeg="ffmpeg", wav_path=None, progress=None, drama=False):
+    """Рендерит залипалку в видеофайл (без звука). Если задан wav_path — пишет звук отскоков.
+    drama=True — «Почти победа» ровно под длину seconds."""
+    sim = Sim(preset, W, H, params, palette, seed)
+    if drama:
+        sim.enable_drama(seconds, fps)
+    surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H)
+    ctx = cairo.Context(surf)
+    cmd = [ffmpeg, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", f"{W}x{H}",
+           "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", out_path]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    sub = 6
+    frames = int(seconds * fps)
+    for f in range(frames):
+        for _ in range(sub):
+            sim.step(1 / fps / sub)
+        sim.draw(ctx)
+        surf.flush()
+        proc.stdin.write(bytes(surf.get_data()))
+        if progress and f % 30 == 0:
+            progress(f / frames)
+    proc.stdin.close()
+    if proc.wait() != 0:
+        raise RuntimeError("ffmpeg не смог записать залипалку")
+    if wav_path:
+        write_pings(wav_path, sim.events, seconds)
+    return sim
+
+
+def frame_png(sim, surf, ctx):
+    """Один кадр в PNG (для живого предпросмотра в панели)."""
+    import io
+    sim.draw(ctx)
+    surf.flush()
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
+    return buf.getvalue()
+
+
+def write_pings(path, events, seconds, sr=44100):
+    """Синтезирует звуки отскоков (треугольная волна с затуханием) в WAV."""
+    n = int(seconds * sr)
+    out = np.zeros(n, dtype=np.float32)
+    L = int(0.2 * sr)
+    tt = np.arange(L) / sr
+    env = np.exp(-tt * 22)
+    for t0, f in events:
+        i = int(t0 * sr)
+        if i >= n:
+            continue
+        wave_ = 2 * np.abs(2 * ((tt * f) % 1) - 1) - 1
+        seg = (wave_ * env * 0.25).astype(np.float32)
+        j = min(n, i + L)
+        out[i:j] += seg[: j - i]
+    out = np.clip(out, -1, 1)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((out * 32767).astype(np.int16).tobytes())

@@ -1,0 +1,20 @@
+# данные и ключи — только на компьютере, не в репозитории
+.env
+data/
+assets/
+clips/
+records/
+downloads/
+inbox/
+ready_to_upload/
+tools/
+farm-data/
+update_error.txt
+# сборка
+__pycache__/
+*.pyc
+.buildvenv/
+build/
+dist/
+*.zip
+ffmpeg.exe

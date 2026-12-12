@@ -1,0 +1,129 @@
+# Настройки контент-фермы. После правки перезапусти ContentFarm.exe (или start.bat).
+# Ключи (Claude, Blotato) пиши не сюда, а в файл .env (см. .env.example).
+
+streamers: []                 # стримеры добавляются в панели (ссылка twitch.tv/НИК). Вручную — так:
+# streamers:
+#   - channel: НИК            # ник на Twitch (из ссылки twitch.tv/НИК)
+#     enabled: true
+#     caption: "twitch: НИК"  # добавляется к описанию каждого ролика
+
+record:
+  enabled: true
+  quality: "720p60,720p,best"   # какое качество брать со стрима
+  chunk_minutes: 10             # стрим режется на куски, каждый монтируется сразу
+  check_every_sec: 60           # как часто проверять, начался ли стрим
+
+montage:
+  enabled: true
+  clips_per_chunk: 3      # сколько роликов искать в каждом 10-минутном куске
+  clip_min: 20            # длина ролика, секунды
+  clip_max: 55
+  ai: claude              # кто выбирает моменты и названия: claude / gemini / local (своя нейросеть) / cloud (OpenRouter и др.) / none
+  claude_model: claude-sonnet-5-5
+  gemini_model: gemini-2.5-flash
+  local_url: ""                          # локальная нейросеть; пусто — LM Studio (http://localhost:1234/v1), Ollama — http://localhost:11434/v1
+  local_model: ""                        # пусто — загруженная в LM Studio модель (или первая на сервере)
+  local_max_chars: 12000                 # сколько текста отдавать локальной модели за раз
+  cloud_service: openrouter              # облачный сервис (ai: cloud): openrouter / deepseek / openai / groq /
+                                         #   mistral / together / xai / custom (свой адрес в cloud_url)
+  cloud_model: ""                        # пусто — модель сервиса по умолчанию
+  cloud_url: ""                          # только для custom: адрес …/v1
+  whisper_model: small    # tiny / base / small / medium (больше = точнее, но медленнее)
+  whisper_device: auto    # auto / cpu / cuda
+  language: ru            # ru / en / ... или auto — определить автоматически
+  subtitles: true
+  layout: split           # как выглядит шортс со стрима: split — сверху момент, снизу залипалка;
+                          # full — без залипалки, видео целиком на размытом фоне;
+                          # crop — без залипалки, видео обрезано по центру на весь экран
+
+# Нарезка обычных видео (YouTube, подкасты, влоги) и сериалов.
+# Добавить можно в панели (файл, папка или ссылка) или просто положить файлы в папки:
+#   inbox/videos/                     — любые видео
+#   inbox/series/Название сериала/    — серии одного сериала (можно с подпапками сезонов)
+sources:
+  watch_inbox: true       # сам подхватывать новые файлы из папки inbox
+  video:
+    clips_per_10min: 2    # сколько моментов искать на каждые 10 минут видео
+    max_clips: 15         # не больше стольких роликов из одного видео (0 — без ограничения)
+    layout: split         # split — с залипалкой снизу; full — без залипалки, размытый фон; crop — обрезка по центру
+    caption: ""           # добавляется к описанию ролика ({name} — название видео)
+  series:
+    clips_per_10min: 2
+    max_clips: 12         # с одной серии
+    layout: full
+    caption: "{name}"     # {name} — название сериала, {episode} — серия (S01E02)
+  download_quality: 1080  # максимальная высота при скачивании по ссылке (yt-dlp)
+  playlist_max: 30        # ссылка на плейлист или канал: сколько видео из него нарезать (0 — все).
+                          # Повторная вставка той же ссылки добавит только новые видео
+
+# Описание к каждому ролику: сохраняется в .txt рядом с роликом, НИКУДА не выкладывается.
+# Чего программа не узнала (автор, сезон…) — остаётся пропуском «[впиши: …]», заполняется в панели.
+describe:
+  max_tags: 10            # сколько хэштегов максимум
+  hashtags:               # всегда добавляются к своим (сериал, стример, автор) и придуманным нейросетью
+    stream: "#стрим #twitch #shorts #моменты"
+    video: "#shorts #интересное #моменты"
+    series: "#сериал #моменты #кино #shorts"
+  # templates:            # свой шаблон текста (необязательно). Поля: {title} {series} {season} {episode}
+  #   series: "{title}\n\nСериал: {series}, сезон {season}, серия {episode}\n{hashtags}"
+  #                       # {streamer} {video_title} {author} {source_url} {about} {caption} {hashtags}
+
+zalip:                    # залипалки снизу
+  drama: true             # «Почти победа» — правило для всех залипалок: рисуется под длину ролика, к середине
+                          # шарики размножаются, счёт почти добирает до цели — и всё равно проигрыш
+  drama_chance: 0.5       # в какой доле роликов использовать напряжённый сценарий (0…1)
+  source: mix             # mix — нарисованные + свои; generated — только нарисованные; own — только свои
+                          # свои залипалки: любые видео в папке assets/my_zalip (геймплей, паркур, слаймы…)
+  # нарисованные залипалки настраиваются в панели: «Генератор залипалок» (http://localhost:8000/zalip)
+  kinds: [rings, polygons, grow, breaker, multiply, traps, spikes, plinko, pendulum, paintwar, strings, bubbles, spiro]  # пресеты для случайных
+  gen_mode: both          # both — случайные настройки + мои шаблоны; random — только случайные; templates — только шаблоны
+  vary: true              # чуть менять настройки шаблона в каждой залипалке, чтобы ролики не повторялись
+  palettes: [rainbow, fire, neon, ice, sunset, pastel, gold, custom]   # палитры для случайных
+  fill: assets/zalip_fill  # хромакей: фото/видео, которые видны в стенках (палитра «Хромакей»); случайное на ролик
+  fill_chance: 0          # какую долю случайных залипалок делать хромакеем (0…1), если есть фото/видео
+  pool_size: 8            # сколько разных залипалок заготовить заранее
+  pool_seconds: 90
+  ping_volume: 0.15       # громкость звука отскоков (0 — выключить)
+
+ad:                       # вставка рекламы (например, Playerok) — по регламенту кампании
+  enabled: false          # по умолчанию без рекламы; включается в панели (и для каждого задания отдельно)
+  mode: midroll           # banner — стандартный баннер весь ролик;
+                          # midroll — баннер с озвучкой: кадр замирает, поверх играет мидролл со звуком
+                          #   (12–20 с — в середине ролика, от 20 с — на 10-й секунде; с 30-й секунды — баннер);
+                          # slot — свой интервал: с секунды start на duration секунд
+  image: assets/ad_banners       # стандартный баннер: файл или папка (PNG/JPG/WEBP, GIF, видео — зацикливается)
+  midroll: assets/ad_midrolls    # мидроллы — видео со звуком; из папки в каждый ролик берётся случайный
+  midroll_at: auto        # auto — по регламенту; или число — своя секунда
+  banner_after_30: true   # в роликах длиннее 30 с — стандартный баннер с 30-й секунды до конца
+  chroma: auto            # фон у видео-баннера: auto — убрать сам (цвет по углам кадра); none; green / blue / black / white
+  position: rules         # rules — как на примерах регламента (чуть выше центра); center; top; bottom; custom
+  width: 860              # ширина баннера, px (кадр 1080). Баннер должен занимать не меньше 1/6 экрана
+  y: 330                  # высота баннера от верха кадра, px (для position: custom)
+  y_full: 1560            # то же для раскладки без залипалки (position: custom)
+  start: 5                # для slot: с какой секунды
+  duration: 5             # для slot: сколько секунд
+  label: "Реклама · {s} сек"    # для slot: надпись над баннером ({s} — обратный отсчёт)
+
+publish:
+  enabled: false          # включишь, когда настроишь Blotato
+  service: folder         # folder — складывать в папку ready_to_upload; blotato — автопостинг
+  per_day: 2
+  hours_from: 10
+  hours_to: 22
+  timezone: Europe/Moscow
+  youtube_account_id: ""  # id аккаунтов из Blotato (кнопка «Аккаунты Blotato» в панели)
+  tiktok_account_id: ""
+  privacy: public         # public / unlisted / private
+
+cleanup:
+  keep_records_hours: 12          # сырые куски стрима удаляются после монтажа и этого срока
+  delete_published_after_days: 3  # опубликованные ролики удаляются с диска
+  min_free_gb: 10                 # если места меньше — запись ставится на паузу
+
+font: Arial
+panel_port: 8000
+
+update:                   # обновление ContentFarm.exe (панель → «🔄 Обновление»)
+  source: vadimzlatnyj-ui/content-farm   # откуда брать новые версии: «владелец/репозиторий» на GitHub (релиз с ContentFarm_windows.zip)
+                          # или ссылка https://…/update.json ({"version": "…", "url": "https://…zip", "notes": "…"})
+  auto: false             # true — ставить новую версию самой, когда ничего не нарезается

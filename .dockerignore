@@ -1,0 +1,12 @@
+build_exe
+data
+assets
+clips
+records
+downloads
+inbox
+ready_to_upload
+farm-data
+.env
+**/__pycache__
+*.bat

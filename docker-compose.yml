@@ -1,0 +1,14 @@
+# Запуск:  PANEL_PASSWORD=свой_пароль docker compose up -d --build
+# Панель:  http://АДРЕС_СЕРВЕРА:8000  (вход по паролю)
+services:
+  farm:
+    build: .
+    container_name: content-farm
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      PANEL_PASSWORD: ${PANEL_PASSWORD:?задай пароль панели - PANEL_PASSWORD}
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - ./farm-data:/data

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Генератор залипалок</title>
+<style>
+:root{--bg:#15121f;--panel:#201b30;--line:#352d4d;--ink:#f1eefa;--mute:#a69fbd;--acc:#5ef2c6;--vio:#9b7bff;--bad:#ff6b8b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:18px}
+a{color:var(--acc)}
+h1{font-size:26px;margin:0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.sub{color:var(--mute);margin:2px 0 0;font-size:14px}
+button,select,input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:36px;padding:0 12px}
+button{cursor:pointer}button.main{background:var(--acc);color:#0d1f1a;border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc)}
+.gallery{display:grid;grid-auto-flow:column;grid-auto-columns:170px;gap:12px;overflow-x:auto;padding-bottom:8px}
+.pc{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:8px;cursor:pointer;text-align:left;display:grid;gap:6px;align-content:start;min-height:0}
+.pc[aria-pressed=true]{border-color:var(--vio);box-shadow:0 0 0 3px #9b7bff33}
+.pc img{width:100%;aspect-ratio:9/8;border-radius:9px;background:#07060c;display:block}
+.pc b{font-size:14px}.pc span{font-size:12px;color:var(--mute);line-height:1.3}
+.pc label{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mute)}
+.pc input[type=checkbox]{min-height:0;width:16px;height:16px;accent-color:var(--acc)}
+.main-grid{display:grid;grid-template-columns:minmax(320px,1fr) 380px;gap:16px;margin-top:16px;align-items:start}
+@media (max-width:900px){.main-grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card h2{font-size:16px;margin:0 0 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.card h3{font-size:13px;color:var(--mute);margin:18px 0 8px;text-transform:uppercase;letter-spacing:.05em}
+.desc{color:var(--mute);font-size:13px;margin:0 0 10px}
+.params{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 18px}
+.prm{display:grid;gap:3px;font-size:13px;color:var(--mute)}
+.prm .lab{display:flex;justify-content:space-between;gap:8px}
+.prm .lab output{color:var(--ink);font-variant-numeric:tabular-nums}
+.prm input[type=range]{width:100%;min-height:22px;padding:0;accent-color:var(--vio);background:none;border:0}
+.prm select{width:100%}
+.prm input[type=color]{width:100%;height:36px;padding:2px}
+.prm.bool{display:flex;align-items:center;gap:8px;color:var(--ink)}
+.prm.bool input{width:18px;height:18px;min-height:0;accent-color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.phone{width:100%;max-width:340px;margin:0 auto;aspect-ratio:9/16;border-radius:22px;border:2px solid var(--line);overflow:hidden;display:grid;grid-template-rows:1fr 1fr;background:#000}
+.phone .topv{display:grid;place-items:center;color:var(--mute);font-size:13px;background:linear-gradient(135deg,#2a2140,#131a28);border-bottom:2px dashed #ffffff55;text-align:center;padding:10px}
+.phone img{width:100%;height:100%;object-fit:cover;display:block}
+.hint{font-size:12px;color:var(--mute);margin:8px 0 0}
+.status{font-size:13px;color:var(--acc);min-height:1.3em;margin-top:6px}
+.err{color:var(--bad)}
+.tpls{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:8px}
+.tpl{border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:6px}
+.tpl .meta{font-size:12px;color:var(--mute)}
+.tpl.off{opacity:.55}
+.small{min-height:30px;padding:0 9px;font-size:13px}
+.pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:8px}
+.pv{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#07060c}
+.pv video{width:100%;aspect-ratio:9/8;display:block;object-fit:cover}
+.pv div{padding:6px 8px;font-size:12px;color:var(--mute);display:flex;justify-content:space-between;gap:6px;align-items:center}
+.pv.off{opacity:.45}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+label.f{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+label.f input,label.f select{width:100%}
+.fills{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.fills:empty{display:none}
+.fit{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:4px 6px}
+.fit img{height:48px;width:64px;object-fit:cover;border-radius:6px}
+.fit span{font-size:12px;color:var(--mute);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><h1>Генератор залипалок</h1>
+      <p class="sub">Выбери пресет, покрути настройки и смотри результат вживую. Сохрани как шаблон — ферма будет делать залипалки по нему.</p></div>
+    <a href="/"><button>← Назад в панель</button></a>
+  </div>
+
+  <div class="gallery" id="gallery" role="group" aria-label="Пресеты"></div>
+
+  <div class="main-grid">
+    <div class="card">
+      <h2><span id="pName"></span>
+        <span class="row" style="margin:0"><button id="bRand">🎲 Рандом</button><button id="bDef">По умолчанию</button></span></h2>
+      <p class="desc" id="pDesc"></p>
+      <div id="tplNote" class="hint"></div>
+      <h3>Настройки пресета</h3>
+      <div class="params" id="params"></div>
+      <h3>Цвета, след и звук</h3>
+      <div class="params" id="common"></div>
+      <h3>«Почти победа» — для всех залипалок</h3>
+      <p class="hint">В части роликов (доля задаётся в панели, блок «Залипалки») любая залипалка рисуется под длину ролика:
+      ближе к середине шарики размножаются (у маятника и спирографа — ускорение), счёт почти доходит до цели —
+      и в конце «ПРОИГРЫШ, не хватило 1–2». Поставь галочку, чтобы увидеть это в предпросмотре (сценарий на 30 секунд).</p>
+      <div class="params" id="dramap"></div>
+      <h3>Фото или видео в стенках (хромакей)</h3>
+      <p class="hint" style="margin-top:0">Палитра «Хромакей» рисует стенки зелёным, а в ролике вместо зелёного видно твоё фото или видео (в каждый ролик — случайное из списка). Без своих файлов — переливающийся градиент.</p>
+      <div class="row"><button id="bChroma">🟩 Сделать хромакеем</button><input type="file" id="fillFile" accept="image/*,video/*,.gif" multiple hidden><button id="bFillUp">Добавить фото или видео…</button></div>
+      <div class="fills" id="fills"></div>
+      <div class="hint" id="fillMsg"></div>
+      <label class="f" style="margin-top:10px">Сколько случайных залипалок делать хромакеем (0 — ни одной, 1 — все)<input type="number" min="0" max="1" step="0.1" data-s="zalip.fill_chance"></label>
+    </div>
+
+    <div class="card" style="position:sticky;top:12px">
+      <div class="phone"><div class="topv">Здесь будет видео<br>(стрим, ролик или сериал)</div><img id="live" alt="Живой предпросмотр залипалки"></div>
+      <p class="hint">Живой предпросмотр. Пунктир — граница: нижняя половина попадёт в ролик под видео.</p>
+      <div class="row"><button id="bPause">⏸ Пауза</button><button id="bRestart">↻ Заново</button></div>
+      <h3 style="font-size:13px;color:var(--mute);margin:16px 0 6px">Сохранить</h3>
+      <div class="row" style="margin-top:0"><input id="tName" placeholder="Название шаблона" style="flex:1"><button class="main" id="bSave">Сохранить шаблон</button></div>
+      <h3 style="font-size:13px;color:var(--mute);margin:16px 0 6px">Отрендерить сейчас</h3>
+      <div class="row" style="margin-top:0">
+        <label class="f" style="flex:1">Штук<input type="number" id="rCount" min="1" max="20" value="3"></label>
+        <label class="f" style="flex:1">Длина, сек<input type="number" id="rSec" min="15" max="300" value="90"></label>
+      </div>
+      <div class="row"><button id="bRender" style="flex:1">Отрендерить в ролики</button></div>
+      <p class="hint">Каждая следующая копия чуть отличается (вариации), чтобы ролики не повторялись.</p>
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Мои шаблоны</h2>
+    <p class="desc">Включённые шаблоны ферма использует сама, когда заготавливает залипалки для роликов.</p>
+    <div class="tpls" id="tpls"></div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Как ферма заготавливает залипалки <span class="hint" id="poolStatus"></span></h2>
+    <div class="fields">
+      <label class="f">Брать для роликов<select data-s="zalip.gen_mode"><option value="both">Случайные настройки + мои шаблоны</option><option value="random">Только случайные настройки</option><option value="templates">Только мои шаблоны</option></select></label>
+      <label class="f">Сколько держать готовыми<input type="number" min="1" max="60" data-s="zalip.pool_size"></label>
+      <label class="f">Длина каждой, сек<input type="number" min="30" max="300" data-s="zalip.pool_seconds"></label>
+      <label class="f">Вариации шаблонов<select data-s="zalip.vary"><option value="true">Да, чуть менять каждый раз</option><option value="false">Нет, точь-в-точь</option></select></label>
+      <label class="f">Громкость отскоков<input type="number" min="0" max="1" step="0.05" data-s="zalip.ping_volume"></label>
+    </div>
+    <p class="hint">Галочка «в ролики» на карточке пресета — использовать ли его для случайных залипалок.</p>
+    <div class="row"><button id="bRebuild">Нарисовать пул заново</button><button id="bClear">Удалить все готовые</button></div>
+    <h3>Готовые залипалки <span id="poolCount"></span></h3>
+    <div class="pool" id="pool"></div>
+  </div>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||'Ошибка');return j}
+function patchOf(path,val){const ks=path.split('.'),o={};let c=o;ks.slice(0,-1).forEach(k=>c=c[k]={});c[ks.at(-1)]=val;return o}
+const get=(o,p)=>p.split('.').reduce((a,k)=>a?.[k],o);
+let P=[],cur=null,vals={},sid=null,paused=false,tplId=null,Z=null,CFG=null;
+
+function defaults(s){const v={};[...s.params,...s.common,...s.dramap].forEach(d=>v[d.id]=d.default);return v}
+function fmt(d,v){return d.type==='int'?Math.round(v):(+v).toFixed(d.step<0.1?2:1).replace(/\.0+$/,'')}
+function control(d){
+ const v=vals[d.id],id='p_'+d.id;
+ if(d.type==='bool')return `<label class="prm bool"><input type="checkbox" id="${id}" data-p="${d.id}" ${v?'checked':''}> ${esc(d.label)}</label>`;
+ if(d.type==='select')return `<label class="prm"><span class="lab">${esc(d.label)}</span><select id="${id}" data-p="${d.id}">${d.options.map(([k,n])=>`<option value="${esc(k)}" ${String(v)===String(k)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`;
+ if(d.type==='color')return `<label class="prm"><span class="lab">${esc(d.label)}</span><input type="color" id="${id}" data-p="${d.id}" value="${esc(v)}"></label>`;
+ return `<label class="prm"><span class="lab">${esc(d.label)}<output id="o_${d.id}">${fmt(d,v)}</output></span><input type="range" id="${id}" data-p="${d.id}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
+}
+function renderForm(){
+ const s=cur;$('pName').textContent=s.name;$('pDesc').textContent=s.desc;
+ $('params').innerHTML=s.params.map(control).join('');
+ $('common').innerHTML=s.common.map(control).join('');
+ $('dramap').innerHTML=s.dramap.map(control).join('');
+ const t=tplId&&Z?.templates.find(x=>x.id===tplId);
+ $('tplNote').textContent=t?`Открыт шаблон «${t.name}» — «Сохранить шаблон» обновит его.`:'';
+ if(t)$('tName').value=t.name;
+}
+function renderGallery(){
+ const en=Z?.enabled||[];
+ $('gallery').innerHTML=P.map(s=>`<div class="pc" role="button" tabindex="0" data-preset="${s.id}" aria-pressed="${cur&&cur.id===s.id}">
+  <img src="/api/zgen/thumb/${s.id}" alt="" loading="lazy"><b>${esc(s.name)}</b><span>${esc(s.desc)}</span>
+  <label><input type="checkbox" data-kind="${s.id}" ${en.includes(s.id)?'checked':''}> в ролики</label></div>`).join('');
+}
+let tm=null;
+function restartSoon(){clearTimeout(tm);tm=setTimeout(restart,180)}
+async function restart(){try{const r=await post('/api/zgen/preview',{preset:cur.id,params:vals,sid});sid=r.sid}catch(e){}}
+function choose(id,params,tid){cur=P.find(s=>s.id===id);vals={...defaults(cur),...(params||{})};tplId=tid||null;if(!tid)$('tName').value='';renderForm();renderGallery();restart()}
+
+async function frameLoop(){
+ const img=$('live');
+ for(;;){const t0=performance.now();
+  if(sid&&!paused&&!document.hidden){try{const r=await fetch('/api/zgen/frame/'+sid);
+   if(r.ok){const u=URL.createObjectURL(await r.blob());const old=img.src;img.src=u;if(old.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(old),500)}
+   else if(r.status===404)await restart()}catch(e){}}
+  await new Promise(res=>setTimeout(res,Math.max(10,40-(performance.now()-t0))))}
+}
+document.addEventListener('input',e=>{const t=e.target;if(!t.dataset.p)return;const d=[...cur.params,...cur.common,...cur.dramap].find(x=>x.id===t.dataset.p);
+ vals[d.id]=d.type==='bool'?t.checked:(d.type==='int'||d.type==='float')?+t.value:t.value;
+ const o=$('o_'+d.id);if(o)o.textContent=fmt(d,vals[d.id]);restartSoon()});
+document.addEventListener('change',async e=>{const t=e.target;
+ if(t.dataset.kind){const list=[...document.querySelectorAll('[data-kind]')].filter(x=>x.checked).map(x=>x.dataset.kind);
+  if(!list.length){t.checked=true;status('Нужен хотя бы один пресет',true);return}
+  await post('/api/settings',{zalip:{kinds:list}});loadZ()}
+ if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;await post('/api/settings',patchOf(t.dataset.s,v));status('Сохранено');loadZ()}});
+document.addEventListener('click',async e=>{
+ if(e.target.closest('input,label'))return;
+ const card=e.target.closest('[data-preset]');if(card){choose(card.dataset.preset);return}
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.topen){const t=Z.templates.find(x=>x.id===b.dataset.topen);if(!P.find(s=>s.id===t.preset)){status('Этого пресета больше нет — шаблон можно удалить',true);return}choose(t.preset,t.params,t.id);window.scrollTo({top:0,behavior:'smooth'})}
+ if(b.dataset.ttoggle){await post(`/api/zgen/template/${b.dataset.ttoggle}/toggle`);loadZ()}
+ if(b.dataset.tdel){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Точно?';return}await post(`/api/zgen/template/${b.dataset.tdel}/delete`);if(tplId===b.dataset.tdel)tplId=null;loadZ()}
+ if(b.dataset.pdel){await post('/api/zgen/pool_delete',{file:b.dataset.pdel});loadZ()}});
+document.addEventListener('keydown',e=>{const c=e.target.closest?.('[data-preset]');if(c&&(e.key==='Enter'||e.key===' ')){e.preventDefault();choose(c.dataset.preset)}});
+$('bRand').onclick=async()=>{const p=await post('/api/zgen/random',{preset:cur.id});vals={...vals,...p,bg:vals.bg,timescale:vals.timescale,counter:vals.counter};renderForm();restart()};
+$('bDef').onclick=()=>{vals=defaults(cur);renderForm();restart()};
+$('bPause').onclick=()=>{paused=!paused;$('bPause').textContent=paused?'▶ Дальше':'⏸ Пауза'};
+$('bRestart').onclick=restart;
+function status(t,bad){$('status').textContent=t;$('status').className='status'+(bad?' err':'')}
+$('bSave').onclick=async()=>{try{const t=await post('/api/zgen/templates',{name:$('tName').value.trim(),preset:cur.id,params:vals,id:tplId});tplId=t.id;status(`Шаблон «${t.name}» сохранён`);loadZ()}catch(e){status(e.message,true)}};
+$('bRender').onclick=async()=>{try{await post('/api/zgen/render',{preset:cur.id,params:vals,count:+$('rCount').value,seconds:+$('rSec').value,tag:tplId||'man',vary:true});status('Рендер запущен…')}catch(e){status(e.message,true)}};
+$('bRebuild').onclick=async()=>{await post('/api/zalip_rebuild');status('Пул рисуется заново — это займёт несколько минут')};
+$('bClear').onclick=async()=>{if(!$('bClear').dataset.sure){$('bClear').dataset.sure=1;$('bClear').textContent='Точно удалить все?';return}await post('/api/zgen/pool_delete',{all:true});$('bClear').dataset.sure='';$('bClear').textContent='Удалить все готовые';loadZ()};
+
+async function loadFills(){try{const r=await (await fetch('/api/zfill')).json();
+ $('fills').innerHTML=r.files.map(n=>`<div class="fit"><img src="/api/zfill_thumb?name=${encodeURIComponent(n)}" alt=""><span title="${esc(n)}">${esc(n)}</span><button class="small" data-fdel="${esc(n)}" aria-label="Убрать ${esc(n)}">✕</button></div>`).join('');
+ $('fillMsg').textContent=r.files.length?'':'Пока ничего нет — в стенках будет градиент.'}catch(e){}}
+$('bChroma').onclick=()=>{vals.palette='chroma';renderForm();restart();status('Палитра «Хромакей»: стенки покажут фото/видео. Сохрани шаблон или отрендерь.')};
+$('bFillUp').onclick=()=>$('fillFile').click();
+$('fillFile').onchange=async()=>{const fs=[...$('fillFile').files];$('fillFile').value='';
+ for(const f of fs){$('fillMsg').textContent='Загружаю '+f.name+'…';
+  const r=await fetch('/api/zfill_upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});
+  if(!r.ok){const j=await r.json().catch(()=>({}));$('fillMsg').textContent=j.detail||'Ошибка';return}}
+ await loadFills();sid=null;restart()};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-fdel]');if(!b)return;
+ await post('/api/zfill_delete',{name:b.dataset.fdel});await loadFills();sid=null;restart()});
+let poolKey='';
+async function loadZ(){
+ Z=await (await fetch('/api/zalip_list')).json();
+ const st=await (await fetch('/api/status')).json();CFG=st.config;
+ document.querySelectorAll('[data-s]').forEach(el=>{if(document.activeElement!==el){const v=get(CFG,el.dataset.s);el.value=v===undefined?(el.dataset.s==='zalip.gen_mode'?'both':el.dataset.s==='zalip.vary'?'true':''):String(v)}});
+ document.querySelectorAll('[data-kind]').forEach(x=>x.checked=Z.enabled.includes(x.dataset.kind));
+ $('tpls').innerHTML=Z.templates.length?Z.templates.map(t=>`<div class="tpl ${t.enabled===false?'off':''}"><b>${esc(t.name)}</b>
+  <div class="meta">${esc((P.find(s=>s.id===t.preset)||{}).name||t.preset)} · ${t.enabled===false?'выключен':'используется в роликах'}</div>
+  <div class="row" style="margin:0"><button class="small" data-topen="${t.id}">Открыть</button><button class="small" data-ttoggle="${t.id}">${t.enabled===false?'Включить':'Выключить'}</button><button class="small" data-tdel="${t.id}">Удалить</button></div></div>`).join('')
+  :'<p class="desc">Пока нет. Настрой пресет и нажми «Сохранить шаблон».</p>';
+ if(Z.render.text)status(Z.render.text);
+ $('poolStatus').textContent=Z.pool_status||'';
+ $('poolCount').textContent=`· ${Z.pool.length} шт.`;
+ const key=Z.pool.map(p=>p.file+p.used).join();
+ if(key!==poolKey){poolKey=key;
+  $('pool').innerHTML=Z.pool.length?Z.pool.slice(0,60).map(p=>`<div class="pv ${p.used?'':'off'}"><video src="/pool/${encodeURIComponent(p.file)}" muted loop playsinline preload="metadata" onmouseenter="this.play()" onmouseleave="this.pause()"></video>
+   <div><span>${esc(p.tpl||p.name)}${p.tag==='man'?' · вручную':p.tag==='rnd'?' · случайная':''}${p.used?'':' · не используется'}</span><button class="small" data-pdel="${esc(p.file)}" aria-label="Удалить">✕</button></div></div>`).join('')
+   :'<p class="desc">Пусто. Ферма нарисует их сама при запуске или нажми «Нарисовать пул заново».</p>'}
+}
+(async()=>{P=await (await fetch('/api/zgen/presets')).json();await loadZ();loadFills();choose(P[0].id);frameLoop();setInterval(loadZ,4000)})();
+}
+</script>
+</body>
+</html>
