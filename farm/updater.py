@@ -52,6 +52,47 @@ def newer(v):
 
 
 # ---------- проверка ----------
+def _github_latest(src):
+    """Последний релиз на GitHub → (версия, ссылка на zip, что нового).
+
+    Сначала через api.github.com. Если он недоступен или отвечает не JSON (так бывает,
+    когда провайдер или VPN подменяет страницу), — по редиректу github.com/…/releases/latest."""
+    import requests
+    api_err = ""
+    try:
+        r = requests.get(f"https://api.github.com/repos/{src}/releases/latest", timeout=20,
+                         headers={"Accept": "application/vnd.github+json"})
+        if r.status_code == 404:
+            raise RuntimeError(f"на GitHub нет публичных релизов в {src} (репозиторий приватный или релизов ещё нет)")
+        if r.status_code == 200:
+            try:
+                j = r.json()
+            except ValueError:
+                j = None
+                api_err = "api.github.com ответил не данными, а другой страницей"
+            if isinstance(j, dict) and j.get("tag_name"):
+                asset = next((a for a in j.get("assets") or [] if a.get("name") == ASSET), None)
+                if not asset:
+                    raise RuntimeError(f"в последнем релизе нет файла {ASSET}")
+                return j["tag_name"].lstrip("vV"), asset["browser_download_url"], j.get("body") or ""
+        else:
+            api_err = f"api.github.com: HTTP {r.status_code}"
+    except RuntimeError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        api_err = f"api.github.com недоступен ({str(e)[:80]})"
+    # запасной путь: github.com/<src>/releases/latest перенаправляет на …/releases/tag/<версия>
+    try:
+        r = requests.get(f"https://github.com/{src}/releases/latest", timeout=20, allow_redirects=True)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"нет связи с GitHub ({api_err}; github.com: {str(e)[:80]}). Проверь интернет или VPN") from e
+    m = re.search(r"/releases/tag/([^/?#]+)", r.url)
+    if not m:
+        raise RuntimeError(f"не удалось узнать последнюю версию на GitHub ({api_err}; github.com: HTTP {r.status_code})")
+    tag = m.group(1)
+    return tag.lstrip("vV"), f"https://github.com/{src}/releases/download/{tag}/{ASSET}", ""
+
+
 def check():
     """Узнаёт последнюю версию по update.source. Возвращает state."""
     import requests
@@ -62,16 +103,7 @@ def check():
     state.update(status="checking", error="")
     try:
         if re.fullmatch(r"[\w.-]+/[\w.-]+", src):  # GitHub: владелец/репозиторий
-            r = requests.get(f"https://api.github.com/repos/{src}/releases/latest", timeout=20,
-                             headers={"Accept": "application/vnd.github+json"})
-            if r.status_code == 404:
-                raise RuntimeError(f"на GitHub нет релизов в {src}")
-            r.raise_for_status()
-            j = r.json()
-            asset = next((a for a in j.get("assets") or [] if a.get("name") == ASSET), None)
-            if not asset:
-                raise RuntimeError(f"в последнем релизе нет файла {ASSET}")
-            latest, url, notes = j.get("tag_name", "").lstrip("vV"), asset["browser_download_url"], j.get("body") or ""
+            latest, url, notes = _github_latest(src)
         elif src.startswith("https://"):
             r = requests.get(src, timeout=20)
             r.raise_for_status()

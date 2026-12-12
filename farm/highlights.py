@@ -208,13 +208,18 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         'Ответь только JSON-массивом: [{"start": секунды, "end": секунды, "title": "...", "about": "...", '
         '"tags": ["...", "..."]}]\n\n' + text
     )
-    out_text = ai.ask(provider, prompt, cfg)
-    m = re.search(r"\[.*\]", out_text, re.S)
-    if not m:
-        return None  # модель ответила не по формату — этот кусок выберем по громкости
+    out_text = ai.ask(provider, prompt, cfg, max_tokens=2000 if provider in ("claude", "gemini") else 6000)
+    items = parse_moments_json(out_text)
+    if items is None:
+        store.log("Монтаж", "нейросеть ответила не по формату — этот кусок выберу по громкости. "
+                            f"Начало ответа: {out_text.strip()[:120]!r}")
+        return None
     out = []
-    for it in json.loads(m.group(0)):
-        s, e = float(it["start"]), float(it["end"])
+    for it in items:
+        try:
+            s, e = float(it["start"]), float(it["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
         if e - s < lmin:
             e = s + lmin
         if e - s > 2 * lmax:  # длинную сцену разделим на 2 части, длиннее — обрежем по концу фразы
@@ -226,6 +231,44 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
                     "about": str(it.get("about", "")).strip()[:300],
                     "tags": [str(t).strip().lstrip("#")[:30] for t in tags if str(t).strip()][:6]})
     return out
+
+
+def parse_moments_json(text):
+    """Достаёт список моментов из ответа нейросети, даже если он «грязный»:
+    размышления <think>…</think> (в том числе незакрытые), ```json```, текст вокруг,
+    обрезанный по длине ответ, лишние запятые. None — ничего похожего на моменты нет."""
+    t = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    if "</think>" in t:  # открывающий тег потерян — берём то, что после размышлений
+        t = t.rsplit("</think>", 1)[1]
+    t = re.sub(r"```(?:json)?", "", t)
+
+    def good(v):
+        return isinstance(v, list) and all(isinstance(x, dict) for x in v) and \
+            (not v or any("start" in x for x in v))
+
+    dec = json.JSONDecoder()
+    found = None
+    for m in re.finditer(r"\[", t):  # каждый «[» пробуем как начало JSON-массива, берём последний годный
+        for chunk in (t[m.start():], re.sub(r",\s*([\]}])", r"\1", t[m.start():])):
+            try:
+                v, _ = dec.raw_decode(chunk)
+            except ValueError:
+                continue
+            if good(v):
+                found = v
+            break
+    if found is not None:
+        return found
+    # ответ оборвался посреди массива — спасаем целые объекты {…}
+    objs = []
+    for m in re.finditer(r"\{[^{}]*\}", t):
+        try:
+            v = json.loads(re.sub(r",\s*}", "}", m.group(0)))
+        except ValueError:
+            continue
+        if isinstance(v, dict) and "start" in v and "end" in v:
+            objs.append(v)
+    return objs or None
 
 
 def pick_with_ai(provider, transcript, count, lmin, lmax, cfg, name, kind="stream", episode=""):
