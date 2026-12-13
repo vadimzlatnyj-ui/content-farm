@@ -12,7 +12,40 @@ from . import compose, highlights, store, zalip, zalipgen
 
 _pool_lock = threading.Lock()
 work_lock = threading.Lock()  # тяжёлая обработка (распознавание + сборка) — по одному файлу за раз
-status = {"montage": "ожидание", "pool": "", "current": ""}
+status = {"montage": "ожидание", "pool": "", "current": "", "question": None}
+_answers = {}
+
+
+def ask_ai_fail(title, reason, progress=None):
+    """Показывает в панели вопрос «нейросеть не отвечает — продолжить по звуку?» и ждёт ответа.
+    → "loud" (продолжить по звуку) или "retry" (попробовать нейросеть снова).
+    Пока ждём, задание можно отменить кнопкой «Отменить»."""
+    qid = uuid.uuid4().hex[:8]
+    status["question"] = {"id": qid, "title": title, "reason": reason, "file": status.get("current", "")}
+    try:
+        n = 0
+        while True:
+            ans = _answers.pop(qid, None)
+            if ans in ("loud", "retry"):
+                store.log("Монтаж", "продолжаю по звуку" if ans == "loud" else "пробую нейросеть снова")
+                return ans
+            if progress and n % 5 == 0:
+                progress("ждёт ответа: нейросеть не отвечает", 0)  # отменённое задание здесь остановится
+            n += 1
+            time.sleep(1)
+    finally:
+        status["question"] = None
+
+
+def answer_question(qid, ans):
+    q = status.get("question")
+    if not q or q["id"] != qid:
+        return False
+    _answers[qid] = ans
+    return True
+
+
+highlights.ask_on_ai_fail = ask_ai_fail
 
 
 # ---------- залипалки ----------

@@ -246,6 +246,14 @@ def api_settings(patch: dict = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/question")
+def api_question(data: dict = Body(...)):
+    ans = data.get("answer")
+    if ans not in ("loud", "retry") or not pipeline.answer_question(str(data.get("id")), ans):
+        raise HTTPException(400, "вопрос уже закрыт")
+    return {"ok": True}
+
+
 @app.post("/api/clip/{cid}/{action}")
 def api_clip(cid: str, action: str, data: dict = Body(default={})):
     c = store.get_clip(cid)

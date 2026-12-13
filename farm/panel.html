@@ -109,6 +109,11 @@ dialog::backdrop{background:#0009}
 <body>
 <div class="wrap">
   <h1>Контент-ферма</h1>
+  <div id="aiQ" class="card" hidden style="margin:8px 0 14px;border-color:#ffb347"><b>⚠ <span id="aiQT"></span>. Продолжить по звуку?</b>
+    <p class="hint" style="margin:4px 0" id="aiQR"></p>
+    <p class="hint" style="margin:4px 0">Нарезка ждёт ответа. «По звуку» — моменты выберутся по громкости и разговорам, без названий от нейросети.
+      Можно сначала запустить нейросеть (LM Studio, ключ, VPN) и нажать «Попробовать снова».</p>
+    <div class="row"><button class="main" id="aiQLoud">Продолжить по звуку</button><button id="aiQRetry">Попробовать снова</button></div></div>
   <div id="updBanner" class="card" hidden style="margin:8px 0 14px;border-color:var(--acc)"><b>🔔 Вышла новая версия <span id="updBV"></span></b> <span class="hint" id="updBC"></span>
     <button class="main" id="updBGo" style="margin-left:10px">Посмотреть и обновить</button></div>
   <p class="sub" id="sub">Загрузка…</p>
@@ -250,6 +255,7 @@ dialog::backdrop{background:#0009}
         <label class="f">Хэштеги видео<input data-s="describe.hashtags.video" placeholder="#shorts"></label>
         <label class="f">Хэштеги сериалов<input data-s="describe.hashtags.series" placeholder="#сериал"></label>
         <label class="f">Хэштегов максимум<input type="number" min="1" max="30" data-s="describe.max_tags"></label>
+        <label class="f">Если нейросеть не отвечает<select data-s="montage.ai_fail"><option value="ask">спросить меня</option><option value="loud">сразу по звуку</option></select></label>
         <label class="f">Название поверх видео<select data-s="montage.title_on_video"><option value="false">нет, только в описании</option><option value="true">да, сверху</option></select></label>
         <label class="f">Шрифт надписей и субтитров<select data-s="font"><option value="Montserrat">Montserrat</option><option value="Russo One">Russo One</option><option value="PT Sans">PT Sans</option></select></label>
         <label class="f">Пропускать заставки, титры, рекламу<select data-s="montage.skip.enabled"><option value="true">да, искать самой</option><option value="false">нет</option></select></label>
@@ -402,7 +408,7 @@ function renderClips(){
   <div class="act"><a class="btn" href="/${esc(x.file)}" download>⬇ Скачать</a><button data-a="publish" data-id="${esc(x.id)}">Опубликовать сейчас</button><button data-a="queue" data-id="${esc(x.id)}">В очередь</button><button data-a="hold" data-id="${esc(x.id)}">Отложить</button><button data-a="delete" data-id="${esc(x.id)}">Удалить</button></div>
  </div></div>`).join(''):'<div class="empty">Роликов пока нет. Они появятся, когда стример выйдет в эфир или когда нарежется добавленное видео.</div>';
 }
-async function load(){try{S=await (await fetch('/api/status')).json();render()}catch(e){$('sub').textContent='Нет связи с фермой — запущена ли программа ContentFarm?'}}
+async function load(){try{S=await (await fetch('/api/status')).json();render();showQ()}catch(e){$('sub').textContent='Нет связи с фермой — запущена ли программа ContentFarm?'}}
 document.addEventListener('change',async e=>{const t=e.target;
  if(t.dataset.t){await post('/api/settings',patchOf(t.dataset.t,t.checked));load()}
  if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;edited.delete(t.dataset.s);await post('/api/settings',patchOf(t.dataset.s,v));load()}
@@ -512,6 +518,10 @@ $('remTun').onclick=async()=>{const on=R&&(R.tunnel.state==='off'||R.tunnel.stat
 $('remLogout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});location.href='/login'};
 loadRemote();setInterval(loadRemote,10000);
 let U=null,updWait=false,updAuto0=false;
+function showQ(){const q=S&&S.montage&&S.montage.question;$('aiQ').hidden=!q;if(!q)return;
+ $('aiQT').textContent=q.title;$('aiQR').textContent='Причина: '+q.reason+(q.file?' · '+q.file:'');$('aiQ').dataset.id=q.id}
+async function answerQ(a){const id=$('aiQ').dataset.id;$('aiQ').hidden=true;await post('/api/question',{id,answer:a});load()}
+$('aiQLoud').onclick=()=>answerQ('loud');$('aiQRetry').onclick=()=>answerQ('retry');
 async function loadUpd(){try{U=await (await fetch('/api/update')).json()}catch(e){if(updWait)$('updSt').textContent='Перезапускаюсь… страница обновится сама';return}
  if(updWait&&U.status!=='restarting'){location.reload();return}
  $('pUpd').textContent='версия '+U.current;$('pUpd').className='pill'+(U.status==='available'?' on':'');

@@ -486,6 +486,18 @@ def shape_moment(mo, words, bounds, lmin, lmax, dur, zones=()):
     return [{**mo, "start": s, "end": min(e, limit)}]
 
 
+# спросить в панели «нейросеть не отвечает — продолжить по звуку?»; pipeline подставляет сюда функцию,
+# которая показывает вопрос и ждёт ответа: (заголовок, причина, progress) → "loud" | "retry"
+ask_on_ai_fail = None
+
+
+def _ai_down(cfg, pname, reason, progress):
+    if (cfg["montage"].get("ai_fail") or "ask") != "ask" or ask_on_ai_fail is None:
+        return "loud"
+    store.log("Монтаж", f"{pname} не отвечает ({reason[:160]}) — жду ответа в панели: продолжить по звуку?")
+    return ask_on_ai_fail(f"{pname} не отвечает", reason, progress)
+
+
 DIALOGUE_GAP = 1.8  # пауза длиннее — разговор закончился (или сменилась сцена)
 
 
@@ -567,11 +579,21 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
     moments = []
     use_ai = provider is not None and ai.ready(provider, cfg)
     pname = ai.PROVIDERS[provider]["name"] if provider else ""
+
+    def why_not_ready():
+        return "не указан адрес сервера" if provider == "local" else "нет ключа"
+
     if provider is None:
         store.log("Монтаж", "нейросеть не выбрана («Без нейросети») — моменты по громкости и разговорам")
-    elif not use_ai:
-        store.log("Монтаж", f"{pname}: " + ("не указан адрес сервера" if provider == "local" else "нет ключа")
-                  + " — моменты выбираю по громкости. Проверь «🔑 Ключи и нейросеть»")
+    elif not use_ai and transcript:
+        while not use_ai:
+            if _ai_down(cfg, pname, why_not_ready(), progress) != "retry":
+                break
+            cfg = store.config()  # может, ключ или адрес уже вписали
+            use_ai = ai.ready(provider, cfg)
+        if not use_ai:
+            store.log("Монтаж", f"{pname}: {why_not_ready()} — моменты выбираю по громкости. "
+                                "Проверь «🔑 Ключи и нейросеть»")
     if provider is not None and not transcript:
         store.log("Монтаж", "речь не распознана — нейросети нечего читать, моменты по громкости")
     n_ai, n_loud, no_title = 0, 0, 0
@@ -580,14 +602,17 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
             progress("ищу моменты", wi / max(1, len(windows)))
         part = [x for x in usable if x[0] >= w0 and x[0] < w1]
         found = None
-        if use_ai:
-            pname = ai.PROVIDERS[provider]["name"]
+        while use_ai:
             try:
                 found = pick_with_ai(provider, part, count, lmin, lmax, cfg, name, kind, episode)
                 if found is not None:
                     n_ai += 1
                     no_title += sum(1 for mo in found if not mo.get("title"))
+                break
             except Exception as e:  # noqa: BLE001
+                if _ai_down(cfg, pname, str(e)[:200], progress) == "retry":
+                    cfg = store.config()
+                    continue
                 store.log("Монтаж", f"{pname} недоступен ({str(e)[:160]}) — выбираю по громкости")
                 use_ai = False  # не дёргаем API на каждом окне, если он не работает
         if found is None:
