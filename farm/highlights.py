@@ -112,12 +112,15 @@ def loudness(wav_path):
     return 20 * np.log10(np.sqrt((a ** 2).mean(axis=1)) + 1e-6)
 
 
-def pick_by_loudness(db, count, lmin, lmax, blocked=None):
+def pick_by_loudness(db, count, lmin, lmax, blocked=None, speech=None):
     """Окна с самыми громкими всплесками (крики, смех, реакции). blocked — секунды, которые брать нельзя."""
     if len(db) < lmin:
         return []
     base = np.convolve(db, np.ones(30) / 30, mode="same")
     score = np.clip(db - base, 0, None)
+    if speech is not None and speech[:len(db)].any():  # громко, но без слов (музыка, шум) — хуже
+        sp = np.convolve(speech[:len(db)].astype(float), np.ones(7) / 7, mode="same")
+        score = score * (0.15 + sp)
     moments, used = [], np.zeros(len(db), bool)
     if blocked is not None:
         used |= blocked[:len(db)]
@@ -451,6 +454,39 @@ def shape_moment(mo, words, bounds, lmin, lmax, dur, zones=()):
     return [{**mo, "start": s, "end": min(e, limit)}]
 
 
+DIALOGUE_GAP = 1.8  # пауза длиннее — разговор закончился (или сменилась сцена)
+
+
+def _dialogue_moment(mo, transcript, lmin, lmax):
+    """Момент по громкости → разговор, в котором был всплеск: начинается с первой реплики
+    разговора и идёт до паузы. Короткие разговоры подряд склеиваются, пока влезают в lmax;
+    слишком длинный разговор shape_moment потом разделит на 2 части."""
+    if not transcript:
+        return mo
+    blocks = []
+    for s, e, _, _ in transcript:
+        if blocks and s - blocks[-1][1] < DIALOGUE_GAP:
+            blocks[-1][1] = max(blocks[-1][1], e)
+        else:
+            blocks.append([s, e])
+    peak = mo["start"] + 0.6 * (mo["end"] - mo["start"])  # pick_by_loudness ставит всплеск на 60% окна
+    i = min(range(len(blocks)), key=lambda k: 0 if blocks[k][0] <= peak <= blocks[k][1]
+            else min(abs(blocks[k][0] - peak), abs(blocks[k][1] - peak)))
+    if blocks[i][1] < mo["start"] - 5 or blocks[i][0] > mo["end"] + 5:
+        return mo  # рядом со всплеском никто не говорит (музыка, экшен) — оставляем как есть
+    a, b = i, i
+    while blocks[b][1] - blocks[a][0] < lmin:  # слишком коротко — добираем соседние разговоры
+        nxt = blocks[b + 1] if b + 1 < len(blocks) else None
+        prv = blocks[a - 1] if a > 0 else None
+        if nxt and nxt[1] - blocks[a][0] <= lmax and (not prv or nxt[0] - blocks[b][1] <= blocks[a][0] - prv[1]):
+            b += 1
+        elif prv and blocks[b][1] - prv[0] <= lmax:
+            a -= 1
+        else:
+            break
+    return {**mo, "start": max(0.0, blocks[a][0] - 0.3), "end": blocks[b][1] + 0.5}
+
+
 def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_total=0, episode="",
                  progress=None, source_url=""):
     """Возвращает (moments, transcript, duration).
@@ -479,6 +515,9 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
         progress("ищу заставку и титры", 0)
     zones = skipzones.find(video, wav, transcript, dur, kind, cfg, name, episode, source_url)
     blocked = np.zeros(len(db), bool)
+    speech = np.zeros(len(db), bool)
+    for s0, s1, _, _ in transcript:
+        speech[int(s0):int(math.ceil(s1))] = True
     for z0, z1 in zones:
         blocked[int(z0):int(math.ceil(z1))] = True
     # фразы из заставки, титров и рекламы нейросеть не увидит — выбрать их она не сможет
@@ -511,7 +550,10 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
                 use_ai = False  # не дёргаем API на каждом окне, если он не работает
         if found is None:
             found = [{"start": mo["start"] + w0, "end": mo["end"] + w0}
-                     for mo in pick_by_loudness(db[int(w0):int(w1)], count, lmin, lmax, blocked[int(w0):int(w1)])]
+                     for mo in pick_by_loudness(db[int(w0):int(w1)], count, lmin, lmax, blocked[int(w0):int(w1)],
+                                                    speech[int(w0):int(w1)])]
+            # без нейросети: ролик = разговор целиком (от начала реплик до паузы), а не окно вокруг всплеска
+            found = [_dialogue_moment(mo, usable, lmin, lmax) for mo in found]
             for mo in found:
                 mo["title"] = _title_from_text(transcript, mo, kind)
         for mo in found:
