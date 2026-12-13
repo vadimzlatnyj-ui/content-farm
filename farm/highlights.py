@@ -219,10 +219,13 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         return None
     out = []
     for it in items:
-        try:
-            s, e = float(it["start"]), float(it["end"])
-        except (KeyError, TypeError, ValueError):
+        it = {str(k).lower(): v for k, v in it.items()}
+        s, e = _sec(_first(it, "start", "начало", "from")), _sec(_first(it, "end", "конец", "to"))
+        if s is None or e is None or e <= s:
             continue
+        it["title"] = _first(it, "title", "name", "название", "заголовок") or ""
+        it["about"] = _first(it, "about", "description", "описание", "desc") or ""
+        it["tags"] = _first(it, "tags", "hashtags", "теги", "хэштеги") or []
         if e - s < lmin:
             e = s + lmin
         if e - s > 2 * lmax:  # длинную сцену разделим на 2 части, длиннее — обрежем по концу фразы
@@ -236,6 +239,35 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
     return out
 
 
+def _first(d, *keys):
+    for k in keys:
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def _sec(v):
+    """12.5, "12.5", "01:23", "1:02:03" → секунды."""
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        pass
+    parts = str(v).strip().split(":")
+    try:
+        x = 0.0
+        for p in parts:
+            x = x * 60 + float(p)
+        return x
+    except ValueError:
+        return None
+
+
+def _has_start(d):
+    return any(str(k).lower() in ("start", "начало", "from") for k in d)
+
+
 def parse_moments_json(text):
     """Достаёт список моментов из ответа нейросети, даже если он «грязный»:
     размышления <think>…</think> (в том числе незакрытые), ```json```, текст вокруг,
@@ -247,7 +279,7 @@ def parse_moments_json(text):
 
     def good(v):
         return isinstance(v, list) and all(isinstance(x, dict) for x in v) and \
-            (not v or any("start" in x for x in v))
+            (not v or any(_has_start(x) for x in v))
 
     dec = json.JSONDecoder()
     found = None
@@ -269,7 +301,7 @@ def parse_moments_json(text):
             v = json.loads(re.sub(r",\s*}", "}", m.group(0)))
         except ValueError:
             continue
-        if isinstance(v, dict) and "start" in v and "end" in v:
+        if isinstance(v, dict) and _has_start(v):
             objs.append(v)
     return objs or None
 
@@ -534,6 +566,15 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
         t += window
     moments = []
     use_ai = provider is not None and ai.ready(provider, cfg)
+    pname = ai.PROVIDERS[provider]["name"] if provider else ""
+    if provider is None:
+        store.log("Монтаж", "нейросеть не выбрана («Без нейросети») — моменты по громкости и разговорам")
+    elif not use_ai:
+        store.log("Монтаж", f"{pname}: " + ("не указан адрес сервера" if provider == "local" else "нет ключа")
+                  + " — моменты выбираю по громкости. Проверь «🔑 Ключи и нейросеть»")
+    if provider is not None and not transcript:
+        store.log("Монтаж", "речь не распознана — нейросети нечего читать, моменты по громкости")
+    n_ai, n_loud, no_title = 0, 0, 0
     for wi, (w0, w1) in enumerate(windows):
         if progress:
             progress("ищу моменты", wi / max(1, len(windows)))
@@ -543,12 +584,14 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
             pname = ai.PROVIDERS[provider]["name"]
             try:
                 found = pick_with_ai(provider, part, count, lmin, lmax, cfg, name, kind, episode)
-                if found is not None and len(windows) == 1:
-                    store.log("Монтаж", f"{pname}: выбрано моментов — {len(found)}")
+                if found is not None:
+                    n_ai += 1
+                    no_title += sum(1 for mo in found if not mo.get("title"))
             except Exception as e:  # noqa: BLE001
                 store.log("Монтаж", f"{pname} недоступен ({str(e)[:160]}) — выбираю по громкости")
                 use_ai = False  # не дёргаем API на каждом окне, если он не работает
         if found is None:
+            n_loud += 1
             found = [{"start": mo["start"] + w0, "end": mo["end"] + w0}
                      for mo in pick_by_loudness(db[int(w0):int(w1)], count, lmin, lmax, blocked[int(w0):int(w1)],
                                                     speech[int(w0):int(w1)])]
@@ -562,6 +605,13 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
             if not mo.get("about"):
                 mo["about"] = about_from_text(transcript, mo)
         moments.extend(found)
+    if use_ai or n_ai:
+        msg = f"{pname}: выбирала моменты в {n_ai} из {len(windows)} кусков видео"
+        if n_loud:
+            msg += f", в {n_loud} — по громкости (в куске нет речи или нейросеть ответила не по формату)"
+        if no_title:
+            msg += f"; без названия от нейросети: {no_title} (подписаны первыми словами)"
+        store.log("Монтаж", msg)
     moments = [mo for mo in moments if mo["start"] < dur]
     if max_total and len(moments) > max_total:
         # равномерно по всему видео, а не только из начала

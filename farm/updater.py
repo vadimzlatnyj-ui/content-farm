@@ -182,14 +182,21 @@ def install_zip(zp):
     """Распаковывает архив новой версии и запускает замену файлов после выхода программы."""
     if not supported():
         raise RuntimeError("обновлять сама себя умеет только ContentFarm.exe на Windows")
-    state.update(status="installing", error="")
+    state.update(status="installing", error="", progress=0)
     new_root = os.path.join(_tmp(), "new")
     shutil.rmtree(new_root, ignore_errors=True)
     with zipfile.ZipFile(zp) as z:
-        bad = [n for n in z.namelist() if n.startswith(("/", "\\")) or ".." in n.replace("\\", "/").split("/")]
+        infos = z.infolist()
+        bad = [i.filename for i in infos
+               if i.filename.startswith(("/", "\\")) or ".." in i.filename.replace("\\", "/").split("/")]
         if bad:
             raise RuntimeError("архив повреждён или не тот")
-        z.extractall(new_root)
+        total = sum(i.file_size for i in infos) or 1
+        done = 0
+        for i in infos:  # по одному файлу — чтобы в панели был виден процент
+            z.extract(i, new_root)
+            done += i.file_size
+            state["progress"] = int(done * 100 / total)
     src = None
     for dp, dirs, files in os.walk(new_root):
         if "ContentFarm.exe" in files and "_internal" in dirs:
