@@ -96,7 +96,8 @@ jobs:
           Copy-Item dist/ContentFarm $new -Recurse
           Set-Content -Path (Join-Path $app "version.txt") -Value "old" -Encoding ascii -NoNewline
           Set-Content -Path (Join-Path $app "_internal/old_marker.txt") -Value "old"
-          $u = Start-Process (Join-Path $new "ContentFarm/ContentFarm.exe") -ArgumentList "--finish-update", "`"$app`"", "0" -PassThru -Wait
+          $u = Start-Process (Join-Path $new "ContentFarm/ContentFarm.exe") -ArgumentList "--finish-update", "`"$app`"", "0" -PassThru
+          if (-not $u.WaitForExit(300000)) { throw "замена файлов не закончилась за 5 минут" }
           Get-Content (Join-Path $app "update_log.txt") -ErrorAction SilentlyContinue
           if (Test-Path (Join-Path $app "update_error.txt")) { Get-Content (Join-Path $app "update_error.txt"); throw "ошибка замены файлов" }
           if ((Get-Content (Join-Path $app "version.txt") -Raw).Trim() -ne "${{ inputs.version }}") { throw "версия не заменилась" }
