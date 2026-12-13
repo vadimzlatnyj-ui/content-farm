@@ -219,6 +219,7 @@ def install_zip(zp):
     docs = [n for n in ("README.md", "КАК_ЗАПУСТИТЬ.txt", "version.txt") if os.path.exists(os.path.join(src, n))]
     lines = [
         "$ErrorActionPreference = 'Stop'",
+        "Start-Transcript -Path (Join-Path " + q(store.ROOT) + " 'update_log.txt') -Append -ErrorAction SilentlyContinue",
         f"$app = {q(app)}", f"$new = {q(src)}", f"$tmp = {q(_tmp())}",
         f"try {{ Wait-Process -Id {os.getpid()} -Timeout 90 -ErrorAction SilentlyContinue }} catch {{}}",
         "Start-Sleep -Seconds 2",
@@ -246,14 +247,38 @@ def install_zip(zp):
     ver = zip_version(zp) or "?"
     store.log("Обновление", f"ставлю версию {ver} — программа перезапустится через несколько секунд")
     state.update(status="restarting", latest=ver if ver != "?" else state.get("latest", ""))
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    no_win, group, away = 0x08000000, 0x00000200, 0x01000000  # без окна, своя группа, вне job-объекта
+    if _vtuple(ver) >= (2026, 12, 26):  # новая версия умеет ставить сама себя — без PowerShell
+        cmd = [os.path.join(src, "ContentFarm.exe"), "--finish-update", app, str(os.getpid())]
+        cwd = src
+    else:
+        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]
+        cwd = _tmp()
     try:
-        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-                          "-File", script], creationflags=flags, close_fds=True, cwd=_tmp())
+        try:
+            subprocess.Popen(cmd, creationflags=no_win | group | away, close_fds=True, cwd=cwd)
+        except OSError:  # выйти из job-объекта не разрешено — без этого флага
+            subprocess.Popen(cmd, creationflags=no_win | group, close_fds=True, cwd=cwd)
     except OSError as e:
-        state.update(status="error", error=f"не запустился PowerShell ({e})")
-        raise RuntimeError("не запустился PowerShell: обнови вручную — замени ContentFarm.exe и папку _internal") from e
+        state.update(status="error", error=f"не запустилась установка ({e})")
+        raise RuntimeError("не запустилась установка: обнови вручную — замени ContentFarm.exe и папку _internal") from e
     threading.Timer(1.5, lambda: os._exit(0)).start()  # даём панели ответить и выходим
+
+
+def _vtuple(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def cleanup_after_update():
+    """После обновления: убрать распакованную копию и старую папку _internal.old."""
+    if not supported():
+        return
+    for p in (os.path.join(_tmp(), "new"), os.path.join(store.ROOT, "_internal.old")):
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
 
 
 # ---------- автоматически ----------
@@ -263,6 +288,10 @@ def busy():
 
 def loop():
     """Раз в 6 часов проверяет обновления; с update.auto — ставит сам, когда ничего не нарезается."""
+    try:
+        cleanup_after_update()
+    except Exception:  # noqa: BLE001
+        pass
     time.sleep(20)  # первая проверка вскоре после запуска
     while True:
         c = _cfg()

@@ -11,6 +11,11 @@ import threading
 import traceback
 import webbrowser
 
+if len(sys.argv) >= 4 and sys.argv[1] == "--finish-update":  # новая версия ставит сама себя
+    from farm.finish_update import finish
+    finish(sys.argv[2], int(sys.argv[3]))
+    sys.exit(0)
+
 from farm import store
 
 store.load_env()

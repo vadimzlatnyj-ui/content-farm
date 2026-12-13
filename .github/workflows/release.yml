@@ -85,6 +85,31 @@ jobs:
           if (-not $ok) { throw "программа не запустилась" }
           if ($r.current -ne "${{ inputs.version }}") { throw "версия в программе: $($r.current)" }
 
+      - name: Проверка самообновления
+        shell: pwsh
+        run: |
+          $env:FARM_NO_BROWSER = "1"
+          $app = Join-Path $env:RUNNER_TEMP "Моя программа 'тест'"
+          $new = Join-Path $env:RUNNER_TEMP "new"
+          New-Item -ItemType Directory -Force $app, $new | Out-Null
+          Copy-Item dist/ContentFarm/* $app -Recurse
+          Copy-Item dist/ContentFarm $new -Recurse
+          Set-Content -Path (Join-Path $app "version.txt") -Value "old" -Encoding ascii -NoNewline
+          Set-Content -Path (Join-Path $app "_internal/old_marker.txt") -Value "old"
+          $u = Start-Process (Join-Path $new "ContentFarm/ContentFarm.exe") -ArgumentList "--finish-update", "`"$app`"", "0" -PassThru -Wait
+          Get-Content (Join-Path $app "update_log.txt") -ErrorAction SilentlyContinue
+          if (Test-Path (Join-Path $app "update_error.txt")) { Get-Content (Join-Path $app "update_error.txt"); throw "ошибка замены файлов" }
+          if ((Get-Content (Join-Path $app "version.txt") -Raw).Trim() -ne "${{ inputs.version }}") { throw "версия не заменилась" }
+          if (Test-Path (Join-Path $app "_internal/old_marker.txt")) { throw "старая папка _internal осталась" }
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 2
+            try { $r = Invoke-RestMethod http://127.0.0.1:8000/api/update -TimeoutSec 5; $ok = $true; break } catch {}
+          }
+          Get-Process ContentFarm -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { throw "после замены программа не запустилась сама" }
+          "самообновление: ok"
+
       - name: Релиз
         env:
           GH_TOKEN: ${{ github.token }}
