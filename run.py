@@ -16,6 +16,20 @@ from farm import store
 store.load_env()
 
 
+def _quiet_disconnects():
+    """Windows пишет длинную ошибку WinError 10054 каждый раз, когда браузер обрывает соединение
+    (перемотал или закрыл ролик в панели). Это не ошибка фермы — прячем эти сообщения."""
+    import logging
+
+    class _Drop(logging.Filter):
+        def filter(self, rec):
+            exc = rec.exc_info[1] if rec.exc_info else None
+            return not (isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError))
+                        or "_call_connection_lost" in rec.getMessage())
+
+    logging.getLogger("asyncio").addFilter(_Drop())
+
+
 def main():
     args = sys.argv[1:]
     if not store.FFMPEG:
@@ -64,6 +78,7 @@ def main():
 
     import uvicorn
     from farm import panel, pipeline, publisher, recorder
+    _quiet_disconnects()
 
     store.log("Ферма", "запуск")
     recorder.start_all()
