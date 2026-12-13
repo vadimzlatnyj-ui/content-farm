@@ -80,13 +80,13 @@ describe:
   #                       # {streamer} {video_title} {author} {source_url} {about} {caption} {hashtags}
 
 zalip:                    # залипалки снизу
-  drama: true             # «Почти победа» — правило для всех залипалок: рисуется под длину ролика, к середине
-                          # шарики размножаются, счёт почти добирает до цели — и всё равно проигрыш
+  drama: true             # «Почти победа»: когда шарик рядом с выходом или шипом — замедление, приближение,
+                          # сердцебиение (без таймера и счёта)
   drama_chance: 0.5       # в какой доле роликов использовать напряжённый сценарий (0…1)
   source: mix             # mix — нарисованные + свои; generated — только нарисованные; own — только свои
                           # свои залипалки: любые видео в папке assets/my_zalip (геймплей, паркур, слаймы…)
   # нарисованные залипалки настраиваются в панели: «Генератор залипалок» (http://localhost:8000/zalip)
-  kinds: [rings, polygons, grow, breaker, multiply, traps, spikes, plinko, pendulum, paintwar, strings, bubbles, spiro]  # пресеты для случайных
+  kinds: [rings, polygons, grow, breaker, multiply, spikes, plinko, pendulum, paintwar, strings, bubbles, spiro]  # пресеты для случайных
   gen_mode: both          # both — случайные настройки + мои шаблоны; random — только случайные; templates — только шаблоны
   vary: true              # чуть менять настройки шаблона в каждой залипалке, чтобы ролики не повторялись
   palettes: [rainbow, fire, neon, ice, sunset, pastel, gold, custom]   # палитры для случайных

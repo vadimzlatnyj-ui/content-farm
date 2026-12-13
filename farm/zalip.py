@@ -112,24 +112,20 @@ COMMON = [
     P("timescale", "Скорость всего", "float", 1.0, 0.4, 2.0, 0.05, rand=False),
 ]
 
-# «Почти победа» — правило для всех залипалок: к середине ролика шарики размножаются,
-# счёт почти добирает до цели, но в конце не хватает 1–2. Включается в ролике (zalip.drama),
-# здесь — только тонкая настройка и предпросмотр.
+# «Почти победа» — напряжение без таймера и счёта: когда шарик подлетает к выходу или к шипу,
+# время замедляется, камера приближается, слышно сердцебиение; пронесло — всё снова быстро.
+# Включается в ролике (zalip.drama), здесь — тонкая настройка и предпросмотр.
 DRAMA_PARAMS = [
     P("drama", "Показать «Почти победу» в предпросмотре", "bool", False, rand=False),
-    P("split_at", "Размножение начинается (доля ролика)", "float", 0.45, 0.25, 0.65, 0.01),
-    P("doublings", "Сколько раз удваиваются", "int", 3, 1, 5),
-    P("close_at", "Тревога и таймер (доля ролика)", "float", 0.8, 0.65, 0.92, 0.01),
-    P("miss", "Не хватит до цели (до N)", "int", 2, 1, 5),
+    P("slowmo", "Замедление у выхода и шипов", "float", 0.6, 0, 0.85, 0.05),
+    P("zoom", "Приближение к шарику", "float", 0.35, 0, 0.8, 0.05),
+    P("reach", "С какого расстояния напряжение", "int", 70, 30, 160, 5),
 ]
 
 
 class Base:
     NAME = ""
-    MULT = True      # при «Почти победе» шарики можно размножать копированием
-    MAXB = 64        # предел шариков при размножении
-    SCORE = "УДАРОВ"  # что считаем в «Почти победе»
-    FINALE = 1.8     # секунд на «ПРОИГРЫШ» в конце
+    MAXB = 64        # предел шариков, где пресет их размножает
     DESC = ""
     PARAMS = []
 
@@ -146,7 +142,7 @@ class Base:
         self.fx = random.Random(self.seed + 1)  # частицы — отдельно, чтобы картинка не влияла на физику
         self.C = (W / 2, H / 2)
         self.drama = False
-        self.dur = self.goal = None
+        self.dur = None
         self.score = 0
         self._twin = False
         self.t = 0.0
@@ -166,7 +162,7 @@ class Base:
         return color(t, self.p["palette"], self.c1, self.c2)
 
     def reset_full(self):
-        self.parts, self.balls, self.ghosts = [], [], []
+        self.parts, self.balls, self.ghosts, self.flyers = [], [], [], []
         self.reset_at = None
         self.count = 0
         self.reset()
@@ -176,8 +172,6 @@ class Base:
 
     def ping(self, idx=None, freq=None):
         self.score += 1
-        if self.drama and self.goal and self.score > self.goal - 1:  # цель не достигается никогда
-            self.score = self.goal - 1
         if not self.events or self.t - self.events[-1][0] > 0.04:
             if freq is None:
                 if idx is None:
@@ -312,6 +306,7 @@ class Base:
             dt = self.drama_step(dt)
         if dt:
             self.update(dt)
+            self.fly(dt)
         k = self.k
         for p in self.parts:
             p[0] += p[2] * dt
@@ -329,155 +324,108 @@ class Base:
     def update(self, dt):
         pass
 
-    # ---------- «Почти победа» ----------
-    def enable_drama(self, seconds, fps=30, sub=6):
-        """Сценарий под длину ролика. Цель подбирается прогоном той же симуляции без картинки."""
+    # ---------- вылет за кадр ----------
+    def fly_away(self, b):
+        """Шарик вырвался наружу: он не лопается, а улетает за кадр и только там исчезает."""
+        b["fly"] = self.t
+        self.flyers.append(b)
+
+    def fly(self, dt):
+        if not self.flyers:
+            return
+        W, H = self.W, self.H
+        keep = []
+        for b in self.flyers:
+            self.move(b, dt)
+            m = b["r"] * 3
+            if -m < b["x"] < W + m and -H < b["y"] < H + m and self.t - b["fly"] < 6:
+                keep.append(b)
+        self.flyers = keep
+
+    # ---------- «Почти победа»: напряжение у выхода и шипов ----------
+    def tension_targets(self):
+        """[(x, y, "exit" | "spike")] — куда шарику опасно или заветно подлететь. Нет — нет напряжения."""
+        return []
+
+    def enable_drama(self, seconds=None, fps=30, sub=6):
         self.drama = True
-        self.dur = seconds * self.p.get("timescale", 1.0)
-        self.d_fps, self.d_sub = fps, sub
+        self.dur = seconds
         self.d_state()
-        twin = type(self)(self.W, self.H, dict(self.p), self.seed)
-        twin._twin = True
-        twin.drama, twin.dur, twin.goal = True, self.dur, 10 ** 9
-        twin.d_state()
-        dt = 1 / fps / sub
-        end = self.dur - self.FINALE
-        while twin.t < end and not twin.lost:
-            twin.step(dt)
-        miss = 1 + random.Random(self.seed).randrange(max(1, int(self.p["miss"])))
-        self.goal = max(5, twin.score + miss)
 
     def d_state(self):
-        self.lost, self.lost_t, self.beat = False, 0.0, 0.0
-        self.waves = 0
-        self.wave_t = -1.0
-        self.boost = 1.0
-
-    def frac(self):
-        return self.t / self.dur if self.dur else 0.0
-
-    def closing(self):
-        c = self.p["close_at"]
-        return max(0.0, (self.frac() - c) / max(0.01, 1 - c))
+        self.tz, self.tpeak, self.beat = 0.0, 0.0, 0.0
+        self.tpt = None
+        self.focus = list(self.C)
 
     def drama_step(self, dt):
-        """Возвращает dt для физики (0 — после проигрыша физика стоит)."""
-        if self.lost:
-            if not self._twin and self.preview and self.t > self.dur + 2.5:  # предпросмотр — по кругу
-                self.t = 0.0
-                self.score = 0
-                self.reset_full()
-                self.d_state()
-            return 0.0
-        if self.t >= self.dur - self.FINALE:
-            self.lose()
-            return 0.0
-        f = self.frac()
-        sa = self.p["split_at"]
-        n = int(self.p["doublings"])
-        if self.waves < n and f >= sa + self.waves * (0.32 - sa * 0.2) / n:
-            self.waves += 1
-            self.wave_t = self.t
-            self.multiply()
-        cl = self.closing()
-        if cl > 0 and not self._twin:  # сердцебиение
+        """Возвращает dt для физики: рядом с выходом или шипом время замедляется."""
+        tg = self.tension_targets() if self.balls else []
+        reach = self.p["reach"] * self.k
+        best, bpt, bb = 0.0, None, None
+        for x, y, kind in tg:
+            for b in self.balls[:40]:
+                dx, dy = x - b["x"], y - b["y"]
+                dd = math.hypot(dx, dy) or 1
+                d = dd - b["r"]
+                if d > reach:
+                    continue
+                c = 1 - max(0.0, d) / reach
+                if (b["vx"] * dx + b["vy"] * dy) / dd < 0:  # улетает прочь — напряжение спадает
+                    c *= 0.5
+                if c > best:
+                    best, bpt, bb = c, (x, y, kind), b
+        rate = 7.0 if best > self.tz else 2.2
+        self.tz += (best - self.tz) * min(1.0, dt * rate)
+        if bpt:
+            self.tpt = bpt
+            fx, fy = (bpt[0] + bb["x"]) / 2, (bpt[1] + bb["y"]) / 2
+            self.focus[0] += (fx - self.focus[0]) * min(1.0, dt * 6)
+            self.focus[1] += (fy - self.focus[1]) * min(1.0, dt * 6)
+        self.tpeak = max(self.tpeak, self.tz)
+        if self.tz < 0.15 and self.tpeak > 0.7:  # пронесло
+            if self.tpt and self.tpt[2] == "spike":
+                self.events.append((self.t, 784))
+            self.tpeak = 0.0
+        if self.tz > 0.4 and not self._twin:  # сердцебиение, чаще — чем ближе
             self.beat -= dt
             if self.beat <= 0:
                 self.events.append((self.t, 98))
-                self.beat = 0.7 - 0.45 * cl
-        return dt * self.boost
+                self.beat = 0.55 - 0.3 * self.tz
+        return dt * (1 - self.p["slowmo"] * self.tz)
 
-    def multiply(self):
-        if not self.MULT or not self.balls:
-            self.boost = min(2.2, self.boost * 1.3)  # шариков не размножить — ускоряем
+    def drama_begin(self, ctx):
+        """Приближение камеры к опасному месту (до рисования сцены)."""
+        z = 1 + self.p["zoom"] * self.tz
+        if z > 1.001:
+            fx, fy = self.focus
+            ctx.translate(fx, fy)
+            ctx.scale(z, z)
+            ctx.translate(-fx, -fy)
+
+    def drama_mark(self, ctx):
+        """Пульсирующая метка у выхода (зелёная) или шипа (красная) — в координатах сцены."""
+        if self.tz < 0.05 or not self.tpt:
             return
-        born = []
-        for b in self.balls:
-            if len(self.balls) + len(born) >= self.MAXB:
-                break
-            nb = dict(b)
-            nb["tr"] = []
-            ang = math.atan2(b["vy"], b["vx"]) + self.rng.uniform(0.5, 1.2) * self.rng.choice((-1, 1))
-            sp = math.hypot(b["vx"], b["vy"])
-            nb["vx"], nb["vy"] = math.cos(ang) * sp, math.sin(ang) * sp
-            nb["c"] = b.get("c", 0) + 0.1
-            born.append(nb)
-            self.burst(b["x"], b["y"], (0.4, 1, 0.6), 5, 160)
-        self.balls += born
-        self.events.append((self.t, 523))
+        x, y, kind = self.tpt
+        rgb = (1, 0.25, 0.3) if kind == "spike" else (0.3, 1, 0.55)
+        pulse = 0.5 + 0.5 * math.sin(self.t * 18)
+        ctx.new_path()
+        ctx.arc(x, y, (10 + 10 * pulse) * self.k, 0, TAU)
+        ctx.set_source_rgba(*rgb, 0.7 * self.tz)
+        ctx.set_line_width(3 * self.k)
+        ctx.stroke()
 
-    def lose(self):
-        self.lost = True
-        self.lost_t = self.t
-        if self._twin:
+    def drama_vignette(self, ctx):
+        if self.tz < 0.02:
             return
-        red = (1, 0.18, 0.2)
-        for b in self.balls[:120]:
-            self.burst(b["x"], b["y"], red, 3, 260)
-        self.balls = []
-        self.ghosts.append([self.C[0], self.C[1], 240 * self.k, 1.0, red])
-        for i, fr in enumerate((330, 262, 196, 131)):
-            self.events.append((self.t + i * 0.18, fr))
-
-    preview = False
-
-    def text(self, ctx, txt, x, y, size, rgb, alpha=1.0):
-        k = self.k
-        ctx.new_path()
-        fonts.draw(ctx, txt, x, y, size * k, rgb, alpha, stroke=2.5 * k, stroke_alpha=0.85 * alpha)
-
-    def bar(self, ctx, y, frac, rgb, h=13):
-        k = self.k
-        x0, w = self.W * 0.12, self.W * 0.76
-        ctx.new_path()
-        ctx.rectangle(x0, y, w, h * k)
-        ctx.set_source_rgba(1, 1, 1, 0.12)
+        W, H = self.W, self.H
+        g = cairo.RadialGradient(W / 2, H / 2, min(W, H) * 0.3, W / 2, H / 2, max(W, H) * 0.75)
+        g.add_color_stop_rgba(0, 0, 0, 0, 0)
+        red = self.tpt and self.tpt[2] == "spike"
+        g.add_color_stop_rgba(1, 0.35 if red else 0, 0, 0, 0.65 * self.tz)
+        ctx.set_source(g)
+        ctx.rectangle(0, 0, W, H)
         ctx.fill()
-        ctx.new_path()
-        ctx.rectangle(x0, y, w * max(0.0, min(1.0, frac)), h * k)
-        ctx.set_source_rgb(*rgb)
-        ctx.fill()
-
-    def drama_under(self, ctx):
-        cl = self.closing()
-        if cl > 0 and not self.lost:  # красная тревога
-            pulse = 0.5 + 0.5 * math.sin(self.t * (6 + 10 * cl))
-            ctx.set_source_rgba(1, 0.1, 0.15, 0.10 * cl * (0.5 + pulse))
-            ctx.rectangle(0, 0, self.W, self.H)
-            ctx.fill()
-
-    def drama_over(self, ctx):
-        """Счёт, цель, время и крупные надписи — поверх всего."""
-        p, k = self.p, self.k
-        cx, cy = self.W / 2, self.H / 2
-        f = self.frac()
-        cl = self.closing()
-        pulse = 0.5 + 0.5 * math.sin(self.t * (6 + 10 * cl))
-        left = self.goal - self.score
-        prog = self.score / self.goal
-        pc = (0.3, 0.95, 0.5) if prog < 0.7 else (1, 0.85, 0.2) if prog < 0.93 else (1, 0.45, 0.2)
-        self.text(ctx, f"{self.SCORE}  {self.score} / {self.goal}", self.W / 2, 34 * k, 24, (1, 1, 1))
-        self.bar(ctx, 44 * k, prog, pc)
-        end = self.dur - self.FINALE
-        tl = max(0.0, end - self.t)
-        tc = (0.3, 0.9, 1) if tl > end * 0.3 else (1, 0.3, 0.3)
-        self.bar(ctx, self.H - 30 * k, tl / end, tc, h=10)
-        self.text(ctx, f"0:{int(math.ceil(tl / max(0.01, p.get('timescale', 1)))):02d}",
-                  self.W / 2, self.H - 36 * k, 18, tc)
-        if self.lost:
-            a = min(1.0, (self.t - self.lost_t) * 3)
-            ctx.set_source_rgba(0, 0, 0, 0.45 * a)
-            ctx.rectangle(0, 0, self.W, self.H)
-            ctx.fill()
-            self.text(ctx, "ПРОИГРЫШ", cx, cy - 4 * k, 58, (1, 0.25, 0.28), a)
-            self.text(ctx, f"не хватило {left}", cx, cy + 40 * k, 26, (1, 1, 1), a)
-        elif self.waves and left <= max(6, self.goal * 0.08) and f > p["close_at"] - 0.1:
-            self.text(ctx, f"ЕЩЁ {left}!", cx, cy + 12 * k, 40 + 8 * pulse, (1, 0.85, 0.2), 0.55 + 0.45 * pulse)
-        elif self.wave_t >= 0 and self.t - self.wave_t < 1.2:
-            a = 1 - (self.t - self.wave_t) / 1.2
-            word = "РАЗМНОЖЕНИЕ!" if self.MULT else "УСКОРЕНИЕ!"
-            self.text(ctx, f"{word} ×{2 ** self.waves if self.MULT else ''}".rstrip(" ×"),
-                      cx, cy + 12 * k, 34, (0.4, 1, 0.6), 0.3 + 0.7 * a)
 
     # ---------- рисование ----------
     def stroke_glow(self, ctx, c, w):
@@ -505,7 +453,7 @@ class Base:
         return 1, 1, 1
 
     def draw_balls(self, ctx, balls=None):
-        balls = self.balls if balls is None else balls
+        balls = self.balls + self.flyers if balls is None else balls
         k = self.k
         trail = self.p["trail"]
         n = {"short": 10, "long": 40, "rings": 60}.get(trail, 0)
@@ -549,8 +497,9 @@ class Base:
         ctx.fill()
         ctx.set_line_cap(cairo.LINE_CAP_ROUND)
         ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+        ctx.save()
         if self.drama:
-            self.drama_under(ctx)
+            self.drama_begin(ctx)
         self.paint(ctx)
         for g in self.ghosts:
             ctx.set_source_rgba(*g[4], max(0, g[3]))
@@ -570,8 +519,11 @@ class Base:
                 ctx.rectangle(p[0] - 2 * k, p[1] - 2 * k, 4 * k, 4 * k)
                 ctx.fill()
         self.draw_balls(ctx)
-        if self.drama and self.goal:
-            self.drama_over(ctx)
+        if self.drama:
+            self.drama_mark(ctx)
+        ctx.restore()
+        if self.drama:
+            self.drama_vignette(ctx)
         elif self.p["counter"]:
             txt = self.info()
             if txt:
@@ -645,6 +597,10 @@ class Rings(Base):
             d = math.hypot(dx, dy) or 1
             nx, ny = dx / d, dy / d
             ring = next((r for r in self.rings if r["alive"]), None)
+            if not ring:  # все кольца пробиты — шарик улетает за кадр
+                self.fly_away(b)
+                b["gone"] = True
+                continue
             if ring:
                 inner = ring["r"] - TH / 2
                 if d + b["r"] > inner:
@@ -659,9 +615,19 @@ class Rings(Base):
                         b["x"], b["y"] = C[0] + nx * kk, C[1] + ny * kk
                     else:
                         self.kill(ring)
-            elif self.reset_at is None:
-                self.reset_at = self.t + 2.5
-            self.walls(b)
+        self.balls = [b for b in self.balls if not b.get("gone")]
+        if not self.balls and not self.flyers and self.reset_at is None:
+            self.reset_at = self.t + 0.8
+
+    def tension_targets(self):
+        ring = next((r for r in self.rings if r["alive"]), None)
+        if not ring:
+            return []
+        half = self.p["gap"] * math.pi / 360
+        a0 = ring["a"] + ring["g"]
+        C = self.C
+        return [(C[0] + math.cos(a0 + s * half) * ring["r"], C[1] + math.sin(a0 + s * half) * ring["r"], "exit")
+                for s in (-1, 1)]
 
     def paint(self, ctx):
         C, k = self.C, self.k
@@ -738,6 +704,10 @@ class Polygons(Base):
         for b in self.balls:
             self.move(b, dt)
             poly = next((q for q in self.polys if q["alive"]), None)
+            if not poly:  # все фигуры пробиты — шарик улетает за кадр
+                self.fly_away(b)
+                b["gone"] = True
+                continue
             if poly:
                 r0 = b["r"]
                 b["r"] = r0 + p["thick"] * k / 2
@@ -749,9 +719,16 @@ class Polygons(Base):
                     poly["alive"] = False
                     self.count += 1
                     self.break_fx(C[0], C[1], poly["R"] * 0.9, self.col(poly["t"]), p["brk"])
-            elif self.reset_at is None:
-                self.reset_at = self.t + 2.5
-            self.walls(b)
+        self.balls = [b for b in self.balls if not b.get("gone")]
+        if not self.balls and not self.flyers and self.reset_at is None:
+            self.reset_at = self.t + 0.8
+
+    def tension_targets(self):
+        poly = next((q for q in self.polys if q["alive"]), None)
+        if not poly:
+            return []
+        e = self.edges(poly)
+        return [(e[0][2], e[0][3], "exit"), (e[1][0], e[1][1], "exit")]
 
     def paint(self, ctx):
         k = self.k
@@ -797,6 +774,9 @@ class Grow(Base):
         n = int(self.p["shape"])
         R = self.p["arena"] * self.k
         return R * (math.cos(math.pi / n) if n else 1)
+
+    def tension_targets(self):
+        return [(t[2][0], t[2][1], "spike") for t in self.blades()] if int(self.p["blades"]) else []
 
     def blades(self):
         """Треугольные лезвия: широкой стороной лежат на внутренней стороне стенки, остриём к центру."""
@@ -1078,7 +1058,7 @@ class Multiply(Base):
             nx, ny = dx / d, dy / d
             if d - b["r"] > R + TH / 2 or b["y"] > self.H + b["r"]:
                 self.count += 1
-                self.burst(b["x"], b["y"], self.col(self.count * 0.07), 8, 200)
+                self.fly_away(b)  # не лопается — улетает за кадр
                 self.ping()
                 for _ in range(int(p["spawn"])):
                     if len(keep) + len(self.balls) < p["max"]:
@@ -1101,6 +1081,13 @@ class Multiply(Base):
         self.balls = keep[: int(p["max"])]
         if not self.balls and self.reset_at is None:
             self.reset_at = self.t + 1
+
+    def tension_targets(self):
+        R = self.p["arena"] * self.k
+        half = self.p["gap"] * math.pi / 360
+        a0 = self.ring["a"] + self.ring["g"]
+        C = self.C
+        return [(C[0] + math.cos(a0 + s * half) * R, C[1] + math.sin(a0 + s * half) * R, "exit") for s in (-1, 1)]
 
     def paint(self, ctx):
         p, k, C = self.p, self.k, self.C
@@ -1220,6 +1207,11 @@ class Spikes(Base):
 
     FIGS = ["triangle", "square", "circle", "star"]
 
+    def tension_targets(self):
+        left, right, top, yexit, hole = self.g
+        out = [(x, y, "spike") for pts in (left, right) for x, y in pts[1:-1:2]]
+        return out + [(left[-1][0], left[-1][1], "exit"), (right[-1][0], right[-1][1], "exit")]
+
     def geo(self):
         p, k, C = self.p, self.k, self.C
         w, L, n, dep = p["width"] * k, p["length"] * k, int(p["teeth"]), p["depth"] * k
@@ -1268,7 +1260,7 @@ class Spikes(Base):
                         self.ping()
             if b["y"] - b["r"] > yexit:
                 self.count += 1
-                self.burst(b["x"], yexit, self.col(b["c"]), 10, 160)
+                self.fly_away(b)  # не лопается — падает дальше за кадр
                 self.events.append((self.t, 1568))
                 spawn += int(p["spawn"])
                 continue
@@ -1378,6 +1370,20 @@ class Plinko(Base):
         self.lit = {}
         self.balls.append(self.drop())
 
+    def tension_targets(self):
+        """Шарик над лучшей лузой (×max) — заветно, над лузой ×0 — опасно."""
+        nb = len(self.mults)
+        bw = self.wB / nb
+        hi, lo = max(self.mults), min(self.mults)
+        y = self.bottom - self.binh
+        out = []
+        for q, m in enumerate(self.mults):
+            if m == hi and hi > lo:
+                out.append((self.x0 + (q + 0.5) * bw, y, "exit"))
+            elif m == 0:
+                out.append((self.x0 + (q + 0.5) * bw, y, "spike"))
+        return out
+
     def drop(self):
         p, k = self.p, self.k
         b = self.new_ball(x=self.C[0] + self.rng.uniform(-0.15, 0.15) * self.wB, y=self.top + 20 * k,
@@ -1472,8 +1478,6 @@ class Plinko(Base):
 
 
 class Pendulum(Base):
-    MULT = False
-    SCORE = "ВЗМАХОВ"
     ID = "pendulum"
     NAME = "Маятниковая волна"
     DESC = "Шарики качаются по дугам с чуть разной скоростью и складываются в волны и узоры"
@@ -1881,8 +1885,6 @@ class Bubbles(Base):
 
 
 class Spiro(Base):
-    MULT = False
-    SCORE = "ОБОРОТОВ"
     ID = "spiro"
     NAME = "Спирограф"
     DESC = "Вращающиеся рычаги рисуют светящийся узор, который никогда не повторяется"
@@ -1965,7 +1967,8 @@ class Spiro(Base):
         ctx.fill()
 
 
-CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Spikes, Plinko, Pendulum,
+# «Ловушки-размножители» (Traps) пока убраны из списка — ждём пример, как они должны выглядеть
+CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Spikes, Plinko, Pendulum,
                               PaintWar, Strings, Bubbles, Spiro)}
 PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}
 PRESETS = {k: {d["id"]: d["default"] for d in c.PARAMS} for k, c in CLASSES.items()}  # совместимость
