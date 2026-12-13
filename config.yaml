@@ -32,6 +32,7 @@ montage:
   whisper_device: auto    # auto / cpu / cuda
   language: ru            # ru / en / ... или auto — определить автоматически
   subtitles: true
+  title_on_video: false   # писать название момента поверх видео (сверху). false — только в описании
   skip:                   # откуда НЕ брать моменты
     enabled: true         # заставки и титры сериалов (повторяющийся звук в соседних сериях), начало и конец без речи,
                           # «всем привет» / «подписывайтесь» в видео, реклама и концовки по SponsorBlock (YouTube)

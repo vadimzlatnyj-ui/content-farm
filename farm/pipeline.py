@@ -232,6 +232,8 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
     if ad_cfg:  # из папки с несколькими баннерами / мидроллами берём по одному на ролик
         ad_cfg = {**ad_cfg, "image": ads.pick(ad_cfg.get("image")), "midroll": ads.pick(ad_cfg.get("midroll"))}
     pl = ads.plan(duration, ad_cfg)
+    if not cfg["montage"].get("title_on_video", False):
+        title = ""  # название остаётся в описании, но не пишется поверх видео
     ad_c = None
     if pl["banner"]:
         ad_c = {**ad_cfg, "_from": pl["banner"]["from"], "_to": pl["banner"]["to"]}
