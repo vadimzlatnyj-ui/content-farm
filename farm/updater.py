@@ -191,12 +191,19 @@ def install_zip(zp):
                if i.filename.startswith(("/", "\\")) or ".." in i.filename.replace("\\", "/").split("/")]
         if bad:
             raise RuntimeError("архив повреждён или не тот")
+        have_ff = os.path.exists(os.path.join(store.ROOT, "ffmpeg.exe"))
+        infos = [i for i in infos  # ffmpeg.exe уже есть — не распаковываем лишние 170 МБ
+                 if not (have_ff and i.filename.replace("\\", "/").endswith("ffmpeg.exe"))]
         total = sum(i.file_size for i in infos) or 1
+        n = len(infos) or 1
         done = 0
-        for i in infos:  # по одному файлу — чтобы в панели был виден процент
+        for k, i in enumerate(infos, 1):  # по одному файлу — чтобы в панели был виден процент
             z.extract(i, new_root)
             done += i.file_size
-            state["progress"] = int(done * 100 / total)
+            # половина — по размеру, половина — по числу файлов: в конце тысячи мелких файлов,
+            # антивирус проверяет каждый, и по одному размеру казалось бы, что всё зависло на 98 %
+            state["progress"] = min(99, int(50 * done / total + 50 * k / n))
+            state["files"] = f"{k} из {n}"
     src = None
     for dp, dirs, files in os.walk(new_root):
         if "ContentFarm.exe" in files and "_internal" in dirs:
@@ -223,6 +230,7 @@ def install_zip(zp):
         "  Move-Item (Join-Path $new '_internal') (Join-Path $app '_internal')",
         "  Copy-Item (Join-Path $new 'ContentFarm.exe') (Join-Path $app 'ContentFarm.exe') -Force",
         *[f"  Copy-Item (Join-Path $new {q(d)}) (Join-Path $app {q(d)}) -Force" for d in docs],
+        "  if (Test-Path (Join-Path $new 'ffmpeg.exe')) { Copy-Item (Join-Path $new 'ffmpeg.exe') (Join-Path $app 'ffmpeg.exe') -Force }",
         "  $ok = $true",
         "} catch {",
         "  Add-Content (Join-Path $app 'update_error.txt') $_",

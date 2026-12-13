@@ -531,7 +531,7 @@ async function loadUpd(){try{U=await (await fetch('/api/update')).json()}catch(e
  $('updBanner').hidden=U.status!=='available';$('updBV').textContent=U.latest;$('updBC').textContent='(у тебя '+U.current+')';
  if(U.status==='idle'&&!U.checked&&U.source&&!updAuto0){updAuto0=true;post('/api/update/check').then(loadUpd)}
  $('updGo').hidden=U.status!=='available';$('updGo').textContent='Обновить до '+U.latest;
- const M={idle:'',checking:'Проверяю…',uptodate:'✓ Обновлений нет — у тебя последняя версия '+U.current+(U.checked?' (проверено '+U.checked+')':''),available:'Доступна версия '+U.latest+(U.notes?' — '+U.notes.slice(0,300):''),downloading:'Скачиваю новую версию… '+U.progress+'%',installing:'Распаковываю новую версию… '+(U.progress||0)+'% (около 4000 файлов, антивирус проверяет каждый — может занять несколько минут)',restarting:'Программа перезапускается — подожди 10–30 секунд',error:'✕ '+U.error};
+ const M={idle:'',checking:'Проверяю…',uptodate:'✓ Обновлений нет — у тебя последняя версия '+U.current+(U.checked?' (проверено '+U.checked+')':''),available:'Доступна версия '+U.latest+(U.notes?' — '+U.notes.slice(0,300):''),downloading:'Скачиваю новую версию… '+U.progress+'%',installing:'Распаковываю новую версию… '+(U.progress||0)+'%'+(U.files?' (файл '+U.files+')':'')+' — антивирус проверяет каждый файл, может занять несколько минут',restarting:'Программа перезапускается — подожди 10–30 секунд',error:'✕ '+U.error};
  $('updSt').textContent=(M[U.status]||'')+(U.update_error?'\nПрошлое обновление не удалось: '+U.update_error:'');$('updSt').className='kst'+(U.status==='error'?' bad':U.status==='uptodate'?' ok':'');
  if(U.status==='restarting')updWait=true}
 loadUpd();setInterval(loadUpd,4000);
