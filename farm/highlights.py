@@ -13,6 +13,12 @@ import numpy as np
 from . import store
 
 _whisper = None
+_whisper_dev = ""
+
+
+def reset_whisper():
+    global _whisper
+    _whisper = None
 
 
 def extract_wav(video, path):
@@ -48,13 +54,18 @@ def transcribe(wav_path, cfg, progress=None, total=None):
                     progress(min(1.0, s.end / total))
             if not out:
                 store.log("Монтаж", "речь не найдена (в видео нет слов?) — ролик без субтитров")
+            if _whisper_dev == "cuda":  # освобождаем видеопамять — она нужна локальной нейросети (LM Studio)
+                _whisper = None
+                import gc
+                gc.collect()
             return out
         except Exception as e:  # noqa: BLE001
             last = str(e)
             _whisper = None
             low = last.lower()
             if attempt == 0 and any(k in low for k in ("cuda", "cublas", "cudnn", "dll", "gpu", "device")):
-                store.log("Монтаж", f"видеокарта для распознавания речи не подошла ({last[:80]}) — пробую на процессоре")
+                store.log("Монтаж", f"видеокарта для распознавания речи не подошла ({last[:80]}) — пробую на процессоре. "
+                                    "Для NVIDIA: «Как нарезать» → «Скачать библиотеки NVIDIA»")
                 continue
             if attempt < 2 and any(k in low for k in ("huggingface", "connection", "timed out", "resolve",
                                                       "snapshot", "hub", "ssl", "max retries", "locate")):
@@ -90,14 +101,29 @@ def _wav_array(path):
 
 
 def _load_whisper(m, cpu=False, mirror=False):
+    global _whisper_dev
+    from . import gpu
+    gpu.setup_path()
     from faster_whisper import WhisperModel
     name = m.get("whisper_model", "small")
     dev = "cpu" if cpu else m.get("whisper_device", "auto")
+    if dev == "auto":  # видеокарта — только если есть библиотеки NVIDIA, иначе сразу процессор
+        dev = "cuda" if (gpu.installed() or os.name != "nt") and _cuda_count() else "cpu"
+    _whisper_dev = dev
     if mirror:
         os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
     store.log("Монтаж", f"Загружаю модель речи {name} ({'процессор' if dev == 'cpu' else dev}"
                         f"{', зеркало' if mirror else ''}; первый раз скачивается)")
-    return WhisperModel(name, device=dev, compute_type="float16" if dev == "cuda" else "int8")
+    # int8_float16 — вдвое меньше видеопамяти, чем float16 (место остаётся локальной нейросети)
+    return WhisperModel(name, device=dev, compute_type="int8_float16" if dev == "cuda" else "int8")
+
+
+def _cuda_count():
+    try:
+        import ctranslate2
+        return ctranslate2.get_cuda_device_count()
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def loudness(wav_path):

@@ -264,6 +264,14 @@ dialog::backdrop{background:#0009}
         <label class="f">Видео: отрезать с начала, с<input type="number" min="0" data-s="montage.skip.video_start" placeholder="0"></label>
         <label class="f">Видео: отрезать с конца, с<input type="number" min="0" data-s="montage.skip.video_end" placeholder="0"></label>
         <label class="f">Язык речи<select data-s="montage.language"><option value="ru">русский</option><option value="en">английский</option><option value="uk">украинский</option><option value="auto">определить сам</option></select></label>
+        <label class="f">Распознавание речи на<select data-s="montage.whisper_device"><option value="auto">видеокарте, если можно</option><option value="cpu">только процессоре</option></select></label>
+        <label class="f">Точность распознавания<select data-s="montage.whisper_model"><option value="small">обычная (small)</option><option value="medium">высокая (medium, медленнее)</option><option value="base">быстрая (base)</option></select></label>
+      </div>
+      <div class="gpu" id="gpuBox" style="margin-top:10px">
+        <h3 style="margin:0 0 6px;font-size:14px">🎮 Видеокарта NVIDIA для распознавания речи</h3>
+        <p class="hint" style="margin:0 0 8px">На видеокарте серия распознаётся примерно за минуту вместо нескольких минут на процессоре. Нужны библиотеки NVIDIA (~1 ГБ, скачиваются один раз с pypi.org). После каждой серии видеопамять освобождается для локальной нейросети.</p>
+        <div class="row"><button class="main" id="gpuInst">Скачать библиотеки NVIDIA</button><button id="gpuDel" hidden>Удалить библиотеки</button></div>
+        <div class="kst" id="gpuSt"></div>
       </div></div>
   </div>
 
@@ -449,6 +457,16 @@ const AIN={claude:'Claude',gemini:'Gemini',local:'локальная',cloud:'о�
 let CLOUD=null;
 function cloudEnv(){return CLOUD?CLOUD.services[CLOUD.service].env:'OPENROUTER_API_KEY'}
 function kst(p,t,cls){const el=$('ks_'+p);el.textContent=t;el.className='kst'+(cls?' '+cls:'')}
+async function loadGpu(){try{const g=await (await fetch('/api/gpu')).json();const st=$('gpuSt');
+ const c=g.card?`${g.card.name}, видеопамять занята ${(g.card.used/1024).toFixed(1)} из ${(g.card.total/1024).toFixed(1)} ГБ`:'видеокарта NVIDIA не найдена';
+ $('gpuInst').hidden=g.installed||g.status==='installing';$('gpuDel').hidden=!g.installed;
+ if(g.status==='installing'){st.style.color='';st.textContent=`Скачиваю… ${g.progress}% ${g.step||''}`;setTimeout(loadGpu,1500);return}
+ if(g.status==='error'){st.style.color='var(--bad,#f66)';st.textContent='✕ '+g.error;return}
+ st.style.color=g.installed?'var(--ok,#4c8)':'';
+ st.textContent=(g.installed?(g.device==='cpu'?'✓ Библиотеки есть, но выбрано «только процессоре». ':'✓ Готово — речь распознаётся на видеокарте. '):'')+c+'.'}catch(e){}}
+$('gpuInst').onclick=async()=>{if(!confirm('Скачать библиотеки NVIDIA (~1 ГБ) с pypi.org?'))return;await fetch('/api/gpu/install',{method:'POST'});loadGpu()};
+$('gpuDel').onclick=async()=>{if(!confirm('Удалить библиотеки NVIDIA? Речь будет распознаваться на процессоре.'))return;await fetch('/api/gpu/remove',{method:'POST'});loadGpu()};
+loadGpu();
 async function loadKeys(){const k=await (await fetch('/api/keys')).json();
  CLOUD=k.cloud;KN2.cloud=cloudEnv();const sv=CLOUD.services[CLOUD.service];
  if(!$('cloudSvc').options.length)$('cloudSvc').innerHTML=Object.entries(CLOUD.services).map(([id,s])=>`<option value="${esc(id)}">${esc(s.name)}</option>`).join('');

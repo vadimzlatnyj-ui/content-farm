@@ -8,7 +8,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, compose, describe, pipeline, remote, publisher, recorder, sources, store, updater, zalip, zalipgen
+from . import ai, compose, describe, gpu, pipeline, remote, publisher, recorder, sources, store, updater, zalip, zalipgen
 
 app = FastAPI(title="Контент-ферма")
 app.mount("/clips", StaticFiles(directory=store.CLIPS), name="clips")
@@ -244,6 +244,22 @@ def api_settings(patch: dict = Body(...)):
     if "streamers" in patch:
         recorder.start_all()
     return {"ok": True}
+
+
+@app.get("/api/gpu")
+def api_gpu():
+    return gpu.info()
+
+
+@app.post("/api/gpu/{action}")
+def api_gpu_action(action: str):
+    if action == "install":
+        gpu.install()
+    elif action == "remove":
+        gpu.remove()
+    else:
+        raise HTTPException(404)
+    return gpu.info()
 
 
 @app.post("/api/question")
