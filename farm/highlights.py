@@ -220,8 +220,11 @@ def _parts(lines, limit):
 
 def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
     from . import ai
+    brief = str(cfg["montage"].get("brief") or "").strip()
     prompt = (
-        _intro(kind, name, episode) + f" Нужно до {count} моментов, каждый длиной от {lmin} до {lmax} секунд. "
+        _intro(kind, name, episode)
+        + (f" ТЗ заказчика — соблюдай строго, моменты против ТЗ не бери:\n{brief[:2500]}\n" if brief else "")
+        + f" Нужно до {count} моментов, каждый длиной от {lmin} до {lmax} секунд. "
         "Каждый момент обязательно заканчивается законченной мыслью: концом фразы, ответом, реакцией или панчлайном — "
         "не на полуслове и не посреди диалога. "
         f"Если сцена не умещается в {lmax} секунд, верни её целиком (но не длиннее {2 * lmax} секунд): "

@@ -15,6 +15,7 @@ FIELDS = [
     ("season", "Сезон", ("series",)),
     ("episode", "Серия", ("series",)),
     ("streamer", "Стример", ("stream",)),
+    ("channel_url", "Канал стримера (ссылка)", ("stream",)),
     ("video_title", "Название видео / стрима", ("stream", "video", "series")),
     ("author", "Автор оригинала (канал)", ("stream", "video", "series")),
     ("source_url", "Ссылка на оригинал", ("stream", "video", "series")),
@@ -28,7 +29,7 @@ DEFAULT_TEMPLATES = {
     "series": "{title}\n\n🎬 Сериал: {series}\n📺 Сезон {season}, серия {episode}\n"
               "©️ Оригинал: {author}\n\n{about}\n\n{hashtags}",
     "video": "{title}\n\n🎥 Видео: {video_title}\n👤 Автор: {author}\n🔗 Оригинал: {source_url}\n\n{about}\n\n{hashtags}",
-    "stream": "{title}\n\n🎮 Стример: {streamer}\n📡 Стрим: {video_title}\n🔗 {source_url}\n\n{about}\n\n{hashtags}",
+    "stream": "{title}\n\n🎮 Стример: {streamer}\n📺 Twitch: {channel_url}\n📡 Стрим: {video_title}\n\n{about}\n\n{hashtags}",
 }
 DEFAULT_TAGS = {
     "series": "#сериал #моменты #кино #shorts",
@@ -68,6 +69,7 @@ def hashtags(clip, cfg):
     out = []
     for w in (meta.get("series"), meta.get("streamer"), meta.get("author")):
         out.append(tag(w))
+    out += [t if t.startswith("#") else "#" + t for t in str(meta.get("tags_extra") or "").split()]
     out += ["#" + t.lstrip("#") for t in clip.get("ai_tags") or [] if t]
     base = (dc.get("hashtags") or {}).get(kind, DEFAULT_TAGS.get(kind, ""))
     out += [t if t.startswith("#") else "#" + t for t in str(base).split()]
@@ -85,6 +87,8 @@ def build(clip, cfg=None):
     cfg = cfg or store.config()
     kind = clip.get("kind") or "stream"
     meta = dict(clip.get("meta") or {})
+    if kind == "stream" and meta.get("streamer") and not meta.get("channel_url"):
+        meta["channel_url"] = f"https://www.twitch.tv/{meta['streamer']}"
     tpl = ((cfg.get("describe", {}) or {}).get("templates") or {}).get(kind) or DEFAULT_TEMPLATES.get(kind, "{title}")
     tpl = tpl.replace("\\n", "\n")
     vals = {k: (str(meta.get(k) or "").strip() or BLANK.format(LABELS[k].lower())) for k in LABELS}

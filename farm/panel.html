@@ -359,7 +359,7 @@ function render(){
  const c=S.config,cnt=S.counts;
  $('sub').textContent=`Готово ${cnt.ready||0} · в очереди ${cnt.queued||0} · вышло ${cnt.published||0} · нейросеть: ${S.ai?(AIN[S.ai]||S.ai)+(S.keys[S.ai]?'':' (нет ключа!)'):'нет, по громкости'}`;
  $('pStreamers').textContent=(c.streamers||[]).length;
- $('streamers').innerHTML=(c.streamers||[]).map((s,i)=>{const r=S.recorders[s.channel]||{};return `<div class="streamer"><div><b>${esc(s.channel)}</b> <a href="${esc(s.url||'https://twitch.tv/'+s.channel)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--mute)">${esc((s.url||'twitch.tv/'+s.channel).replace(/^https?:\/\/(www\.)?/,''))}</a><div class="meta" style="font-size:12px;color:var(--mute)">${esc(r.status||'—')}${r.since&&r.status==='запись'?' с '+esc(r.since):''}</div></div><button data-del="${i}">Убрать</button></div>`}).join('')||'<div class="empty">Добавь стримера</div>';
+ if(!document.querySelector('.sbrief[open]'))$('streamers').innerHTML=(c.streamers||[]).map((s,i)=>{const r=S.recorders[s.channel]||{};return `<div class="streamer"><div><b>${esc(s.channel)}</b> <a href="${esc(s.url||'https://twitch.tv/'+s.channel)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--mute)">${esc((s.url||'twitch.tv/'+s.channel).replace(/^https?:\/\/(www\.)?/,''))}</a><div class="meta" style="font-size:12px;color:var(--mute)">${esc(r.status||'—')}${r.since&&r.status==='запись'?' с '+esc(r.since):''}${s.brief?' · 📋 по ТЗ':''}${s.banner?' · свой баннер':''}</div></div><button data-del="${i}">Убрать</button></div>`+briefForm(s,i)}).join('')||'<div class="empty">Добавь стримера</div>';
  kv($('kvRec'),[['качество',c.record.quality],['кусок',c.record.chunk_minutes+' мин'],['идёт запись',Object.values(S.recorders).filter(r=>r.status==='запись').length]]);
  kv($('kvMon'),[['статус',S.montage.montage],['сейчас',S.montage.current||'—'],['моменты выбирает',S.ai?(S.keys[S.ai]?(AIN[S.ai]||S.ai):'громкость (нет ключа)'):'громкость'],['длина',c.montage.clip_min+'–'+c.montage.clip_max+' с'],['залипалки',S.montage.pool||'—']]);
  kv($('kvPub'),[['статус',S.publish.publish||'—'],['следующий пост',S.publish.next||'—'],['последний вышел',S.publish.last||'—'],['куда',c.publish.service==='blotato'?'Blotato':'папка'],['расписание',`${c.publish.per_day} в день · ${c.publish.hours_from}–${c.publish.hours_to}`]]);
@@ -462,6 +462,37 @@ const AIN={claude:'Claude',gemini:'Gemini',local:'локальная',cloud:'о�
 let CLOUD=null;
 function cloudEnv(){return CLOUD?CLOUD.services[CLOUD.service].env:'OPENROUTER_API_KEY'}
 function kst(p,t,cls){const el=$('ks_'+p);el.textContent=t;el.className='kst'+(cls?' '+cls:'')}
+const openBrief=new Set();
+function briefForm(s,i){const sel=(v,o)=>o.map(([k,n])=>`<option value="${k}" ${String(v??'')===k?'selected':''}>${n}</option>`).join('');
+ return `<details class="sbrief" data-ch="${esc(s.channel)}" ${openBrief.has(s.channel)?'open':''} style="margin:-4px 0 10px;padding:8px 10px;border:1px solid var(--line,#333);border-radius:10px"><summary style="cursor:pointer">⚙ ТЗ и баннер для ${esc(s.channel)}</summary>
+ <label class="f" style="display:block;margin-top:8px">ТЗ для нейросети: что брать и что нельзя<textarea data-sf="brief" data-i="${i}" rows="5" style="width:100%" placeholder="Например: Valorant, рейтинг. Бери клатчи, эйсы, фраги, реакции и общение с чатом. Без негатива и моментов, унижающих стримера.">${esc(s.brief||'')}</textarea></label>
+ <div class="fields">
+  <label class="f">Вид ролика<select data-sf="layout" data-i="${i}">${sel(s.layout||'',[['','как в настройках'],['full','только стрим · размытый фон'],['crop','только стрим · на весь экран'],['split','с залипалкой снизу']])}</select></label>
+  <label class="f">Длина от, с<input type="number" min="5" max="120" data-sf="clip_min" data-i="${i}" value="${esc(s.clip_min||'')}" placeholder="как в настройках"></label>
+  <label class="f">Длина до, с<input type="number" min="10" max="180" data-sf="clip_max" data-i="${i}" value="${esc(s.clip_max||'')}" placeholder="как в настройках"></label>
+  <label class="f">Реклама<select data-sf="ad" data-i="${i}">${sel(s.ad===true?'true':s.ad===false?'false':'',[['','как в настройках'],['true','всегда, свой баннер'],['false','без рекламы']])}</select></label>
+  <label class="f">Ширина баннера, px<input type="number" min="300" max="1080" data-sf="banner_width" data-i="${i}" value="${esc(s.banner_width||'')}" placeholder="860"></label>
+  <label class="f">Где баннер<select data-sf="banner_pos" data-i="${i}">${sel(s.banner_pos||'',[['','как в настройках'],['rules','чуть выше центра'],['center','по центру'],['top','сверху'],['bottom','снизу']])}</select></label>
+  <label class="f">Свои хэштеги<input data-sf="hashtags" data-i="${i}" value="${esc(s.hashtags||'')}" placeholder="#valorant #валорант"></label>
+ </div>
+ <div class="row"><input type="file" data-sbf="${esc(s.channel)}" accept="image/*,video/*,.gif" hidden><button data-sbu="${esc(s.channel)}">${s.banner?'Заменить баннер…':'Загрузить баннер…'}</button>${s.banner?`<button data-sbp="${esc(s.channel)}">👁 Как будет в ролике</button><button data-sbx="${i}">Убрать баннер</button>`:''}<button class="main" data-sbs="${i}">Сохранить ТЗ</button></div>
+ <div class="kst" data-sbm="${esc(s.channel)}"></div><img data-sbimg="${esc(s.channel)}" hidden style="max-width:270px;border-radius:10px;margin-top:6px" alt="Предпросмотр баннера"></details>`}
+document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('sbrief')){d.open?openBrief.add(d.dataset.ch):openBrief.delete(d.dataset.ch)}},true);
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.sbs!==undefined){const i=+b.dataset.sbs;const list=JSON.parse(JSON.stringify(S.config.streamers));const s=list[i];
+  document.querySelectorAll(`[data-sf][data-i="${i}"]`).forEach(el=>{const k=el.dataset.sf;let v=el.value.trim();
+   if(k==='ad'){if(v==='')delete s.ad;else s.ad=v==='true';return}
+   if(['clip_min','clip_max','banner_width'].includes(k)){if(v==='')delete s[k];else s[k]=+v;return}
+   if(v==='')delete s[k];else s[k]=v});
+  await post('/api/settings',{streamers:list});const m=document.querySelector(`[data-sbm="${s.channel}"]`);if(m)m.textContent='✓ Сохранено';load()}
+ if(b.dataset.sbx!==undefined){const list=JSON.parse(JSON.stringify(S.config.streamers));delete list[+b.dataset.sbx].banner;await post('/api/settings',{streamers:list});load()}
+ if(b.dataset.sbu){document.querySelector(`[data-sbf="${b.dataset.sbu}"]`).click()}
+ if(b.dataset.sbp){const im=document.querySelector(`[data-sbimg="${b.dataset.sbp}"]`);const m=document.querySelector(`[data-sbm="${b.dataset.sbp}"]`);m.textContent='Собираю кадр…';
+  im.onload=()=>{im.hidden=false;m.textContent=''};im.onerror=()=>{m.textContent='Не получилось собрать кадр'};im.src='/api/streamer_preview?channel='+encodeURIComponent(b.dataset.sbp)+'&t='+Date.now()}});
+document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset||!t.dataset.sbf||!t.files[0])return;const f=t.files[0];const ch=t.dataset.sbf;
+ const m=document.querySelector(`[data-sbm="${ch}"]`);m.textContent='Загружаю…';
+ const r=await fetch('/api/streamer_banner?channel='+encodeURIComponent(ch),{method:'POST',headers:{'x-filename':encodeURIComponent(f.name).replace(/%[0-9A-F]{2}/g,'_')},body:f});
+ const j=await r.json();m.textContent=r.ok?'✓ Баннер загружен':'✕ '+(j.detail||'ошибка');load()});
 async function loadGpu(){try{const g=await (await fetch('/api/gpu')).json();const st=$('gpuSt');
  const c=g.card?`${g.card.name}, видеопамять занята ${(g.card.used/1024).toFixed(1)} из ${(g.card.total/1024).toFixed(1)} ГБ`:'видеокарта NVIDIA не найдена';
  $('gpuInst').hidden=g.installed||g.status==='installing';$('gpuDel').hidden=!g.installed;

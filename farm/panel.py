@@ -1,5 +1,6 @@
 """Веб-панель управления фермой: http://localhost:8000"""
 import asyncio
+import glob
 import os
 import re
 import threading
@@ -425,6 +426,66 @@ def api_streamer_add(data: dict = Body(...)):
     store.set_override({"streamers": lst})
     recorder.start_all()
     return {"ok": True, "streamer": s}
+
+
+@app.post("/api/streamer_banner")
+async def api_streamer_banner(request: Request, channel: str):
+    """Свой баннер стримера (PNG/WEBP/GIF/JPG или видео). Тело — сам файл."""
+    from . import ads
+    cfg = store.config()
+    lst = list(cfg.get("streamers") or [])
+    s = next((x for x in lst if x["channel"] == channel), None)
+    if not s:
+        raise HTTPException(404, "нет такого стримера")
+    name = request.headers.get("x-filename", "banner.png").lower()
+    ext = os.path.splitext(name)[1]
+    if ext not in ads.BANNER_EXT:
+        raise HTTPException(400, "нужна картинка (PNG, WEBP, GIF, JPG) или видео")
+    data = await request.body()
+    if not data or len(data) > 200 * 1024 * 1024:
+        raise HTTPException(400, "пустой или слишком большой файл")
+    d = os.path.join(store.ROOT, "assets", "streamer_banners")
+    os.makedirs(d, exist_ok=True)
+    safe = re.sub(r"[^\w-]", "_", channel)
+    for old in glob.glob(os.path.join(d, safe + ".*")):
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    path = os.path.join(d, safe + ext)
+    with open(path, "wb") as f:
+        f.write(data)
+    s["banner"] = os.path.relpath(path, store.ROOT).replace("\\", "/")
+    store.set_override({"streamers": lst})
+    return {"ok": True, "banner": s["banner"]}
+
+
+@app.get("/api/streamer_preview")
+def api_streamer_preview(channel: str):
+    """Кадр 9:16 с баннером стримера — как будет в ролике."""
+    import subprocess
+    import tempfile
+    from . import ads
+    cfg = store.config()
+    st = next((x for x in cfg.get("streamers") or [] if x["channel"] == channel), None)
+    if not st or not st.get("banner"):
+        raise HTTPException(404, "у стримера нет своего баннера")
+    c2 = pipeline.apply_streamer(cfg, st)
+    ad = dict(pipeline.ad_settings(c2, force=True))
+    ad["image"] = ads.pick(ad.get("image"))
+    layout = st.get("layout") or cfg["montage"].get("layout", "split")
+    full = layout != "split"
+    tmp = tempfile.mkdtemp(prefix="stp_")
+    out, png = os.path.join(tmp, "p.mp4"), os.path.join(tmp, "p.png")
+    top = _test_top(tmp, 1) if full else None
+    bottom = None if full else _test_bottom(cfg, tmp, 1)[0]
+    compose.compose(out, bottom, top, duration=1, title="", subtitles=[(0, 1, "тут субтитры")],
+                    ad={**ad, "_from": 0, "_to": 1}, family=cfg.get("font", "Montserrat"),
+                    layout=layout if full else "split")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", out, "-frames:v", "1",
+                    "-vf", "scale=540:-1", png], check=True)
+    with open(png, "rb") as f:
+        return Response(f.read(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 # ---------- реклама ----------

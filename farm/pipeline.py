@@ -329,9 +329,62 @@ def base_meta(kind, name, episode, path):
     return meta
 
 
+def streamer_for(cfg, name, meta=None):
+    """Стример из списка, к которому относится ролик: по нику, ссылке на канал или автору VOD/клипа."""
+    meta = meta or {}
+    url = str(meta.get("source_url") or "").lower()
+    who = {str(name or "").lower().strip(), str(meta.get("author") or "").lower().strip(),
+           str(meta.get("streamer") or "").lower().strip()}
+    for s in cfg.get("streamers", []) or []:
+        ch = str(s.get("channel") or "").lower()
+        if ch and (ch in who or f"twitch.tv/{ch}" in url):
+            return s
+    return None
+
+
+def apply_streamer(cfg, s):
+    """ТЗ стримера: своя подсказка нейросети, длина роликов, свой баннер."""
+    import copy
+    cfg = copy.deepcopy(cfg)
+    m = cfg["montage"]
+    if s.get("brief"):
+        m["brief"] = s["brief"]
+    for k in ("clip_min", "clip_max"):
+        try:
+            if s.get(k):
+                m[k] = int(s[k])
+        except (TypeError, ValueError):
+            pass
+    if m["clip_max"] < m["clip_min"] + 5:
+        m["clip_max"] = m["clip_min"] + 5
+    if s.get("banner"):  # свой баннер стримера — стандартный, на весь ролик
+        cfg["ad"] = {**cfg.get("ad", {}), "image": s["banner"], "mode": "banner",
+                     "chroma": "none" if str(s["banner"]).lower().endswith((".png", ".webp", ".gif")) else "auto"}
+        if s.get("banner_width"):
+            cfg["ad"]["width"] = int(s["banner_width"])
+        # по умолчанию — сверху, на размытом фоне: так баннер не закрывает сам момент
+        cfg["ad"]["position"] = s.get("banner_pos") or "top"
+    return cfg
+
+
 def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_override=None, ad=None, meta=None):
     from . import describe
     meta = {**base_meta(kind, name, episode, path), **{k: v for k, v in (meta or {}).items() if v}}
+    s = streamer_for(cfg, name, meta) if kind in ("stream", "video") else None
+    if s:
+        from . import recorder
+        cfg = apply_streamer(cfg, s)
+        if not layout_override and s.get("layout"):
+            layout_override = s["layout"]
+        if ad is None and s.get("ad") in (True, False):
+            ad = s["ad"]
+        caption = caption or s.get("caption", "")
+        meta["streamer"] = s["channel"]
+        meta["channel_url"] = recorder.stream_url(s)
+        if s.get("hashtags"):
+            meta["tags_extra"] = s["hashtags"]
+        if s.get("brief"):
+            store.log("Монтаж", f"{name}: режу по ТЗ стримера {s['channel']}")
     fname = os.path.basename(path)
     status["current"] = fname
     store.log("Монтаж", f"{name}: разбираю {fname}")
@@ -351,6 +404,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
 
     if layout_override:
         layout = layout_override
+    if s and kind == "video":  # VOD или клип стримера — это стрим: описание со стримером и ссылкой на канал
+        kind = "stream"
     moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress,
                                                        source_url=meta.get("source_url", ""), **kw)
     made = 0
