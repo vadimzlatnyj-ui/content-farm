@@ -107,13 +107,25 @@ def _load_whisper(m, cpu=False, mirror=False):
     from faster_whisper import WhisperModel
     name = m.get("whisper_model", "small")
     dev = "cpu" if cpu else m.get("whisper_device", "auto")
+    why = ""
+    if cpu:
+        why = "видеокарта не подошла"
+    elif dev == "cpu":
+        why = "в «Как нарезать» выбрано «только процессоре»"
     if dev == "auto":  # видеокарта — только если есть библиотеки NVIDIA, иначе сразу процессор
-        dev = "cuda" if (gpu.installed() or os.name != "nt") and _cuda_count() else "cpu"
+        if os.name == "nt" and not gpu.installed():
+            dev, why = "cpu", ("библиотеки NVIDIA не скачаны — «Как нарезать» → "
+                               "«🎮 Видеокарта NVIDIA» → «Скачать библиотеки NVIDIA»")
+        elif not _cuda_count():
+            dev, why = "cpu", "видеокарта NVIDIA не найдена (обнови драйвер NVIDIA)"
+        else:
+            dev = "cuda"
     _whisper_dev = dev
     if mirror:
         os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
-    store.log("Монтаж", f"Загружаю модель речи {name} ({'процессор' if dev == 'cpu' else dev}"
-                        f"{', зеркало' if mirror else ''}; первый раз скачивается)")
+    store.log("Монтаж", f"Загружаю модель речи {name} ({'процессор' if dev == 'cpu' else 'видеокарта'}"
+                        f"{', зеркало' if mirror else ''}; первый раз скачивается)"
+                        + (f" — на процессоре, потому что {why}" if dev == "cpu" and why else ""))
     # int8_float16 — вдвое меньше видеопамяти, чем float16 (место остаётся локальной нейросети)
     return WhisperModel(name, device=dev, compute_type="int8_float16" if dev == "cuda" else "int8")
 
