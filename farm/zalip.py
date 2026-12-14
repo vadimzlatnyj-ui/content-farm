@@ -1107,78 +1107,207 @@ class Multiply(Base):
 class Traps(Base):
     ID = "traps"
     NAME = "Ловушки-размножители"
-    DESC = "Две дуги на общей оси крутятся навстречу; заскочил в ловушку — шарик размножается"
+    DESC = ("Квадрат, на углах крутятся дуги-ловушки: заходят внутрь и выходят наружу. "
+            "Задела дуга шарик — он вспыхивает, меняет цвет и делится на два, пока квадрат не забьётся")
     PARAMS = [
-        P("arena", "Размер арены", "int", 250, 160, 290),
-        P("trap", "Радиус ловушек", "int", 80, 40, 130),
-        P("sep", "Расстояние между ловушками", "int", 60, 20, 120),
-        P("span", "Длина дуги, °", "int", 250, 180, 320),
-        P("rot", "Вращение ловушек, °/с", "int", 90, 0, 300),
-        P("thick", "Толщина", "float", 6, 2, 16, 0.5),
-        P("max", "Максимум шариков", "int", 120, 10, 400, 5),
-        P("ball", "Размер шарика", "float", 7, 3, 18, 0.5),
-        P("grav", "Гравитация", "int", 400, 0, 1500, 10),
-        P("speed", "Скорость шарика", "int", 380, 150, 900, 10),
+        P("side", "Размер квадрата", "int", 520, 300, 700, 10),
+        P("hook", "Размер дуг", "float", 0.27, 0.15, 0.45, 0.01),
+        P("rot", "Скорость дуг, °/с", "int", 220, 40, 600, 10),
+        P("thick", "Толщина дуг", "float", 7, 2, 16, 0.5),
+        P("max", "Максимум шариков", "int", 450, 20, 900, 10),
+        P("ball", "Размер шарика", "float", 6, 3, 14, 0.5),
+        P("speed", "Скорость шарика", "int", 260, 80, 700, 10),
+        P("cool", "Пауза между делениями шарика, с", "float", 0.8, 0.1, 3, 0.1),
+        P("fill", "За сколько секунд квадрат заполнится", "int", 35, 10, 120, 1),
     ]
+    VIVID = [(1, .2, .35), (1, .3, .8), (.65, .25, 1), (.2, .45, 1), (.2, .9, 1), (1, .9, .15), (1, .55, .1),
+             (.35, 1, .3)]
 
     def reset(self):
-        self.rot = 0.0
-        self.balls.append(self.new_ball(x=self.C[0], y=self.C[1] - self.p["arena"] * self.k * 0.7))
+        self.hooks = []
+        for i in range(4):
+            w = math.radians(self.p["rot"]) * self.rng.uniform(0.6, 1.3) * self.rng.choice((-1, 1))
+            self.hooks.append({"th": self.rng.random() * TAU, "w": w, "flip": self.rng.uniform(2, 6)})
+        self.balls.append(self.new_ball(x=self.C[0] + self.rng.uniform(-60, 60) * self.k,
+                                        y=self.C[1] + self.rng.uniform(-60, 60) * self.k, c=0))
+        self.full_at = None
+        self.flashes = []
+        self.t0 = self.t
 
-    def traps_geo(self):
-        p, k, C = self.p, self.k, self.C
-        s = p["sep"] * k
-        gap = math.radians(360 - p["span"])
-        # левая ловушка открыта вправо (к центру), правая — влево; крутятся навстречу
-        return [(C[0] - s, C[1], p["trap"] * k, self.rot, gap), (C[0] + s, C[1], p["trap"] * k, math.pi - self.rot, gap)]
+    def cap(self):
+        """Сколько шариков можно сейчас: растёт как в образце — сначала 1–2, к концу сотни."""
+        fill = (getattr(self, "dur", None) or self.p["fill"]) * 0.92
+        x = min(1.0, (self.t - self.t0) / max(1.0, fill))
+        return max(1, min(self.p["max"], int(round(self.p["max"] ** (x ** 1.15)))))
+
+    def box(self):
+        h = self.p["side"] * self.k / 2
+        C = self.C
+        return C[0] - h, C[1] - h, C[0] + h, C[1] + h
+
+    def corners(self):
+        x0, y0, x1, y1 = self.box()
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    def hook_geo(self):
+        """(центр дуги, радиус, угол начала) — полукруг от шарнира в углу до дальнего конца."""
+        r = self.p["side"] * self.k * self.p["hook"]
+        out = []
+        for (px, py), h in zip(self.corners(), self.hooks):
+            cx, cy = px + math.cos(h["th"]) * r, py + math.sin(h["th"]) * r
+            out.append((cx, cy, r, h["th"] + math.pi, (px, py), h["w"]))
+        return out
+
+    def ball_rgb(self, b):
+        cols = self.VIVID[:-1] if self.p.get("palette") == "chroma" else self.VIVID
+        return cols[int(b["c"]) % len(cols)]
+
+    def tension_targets(self):
+        if len(self.balls) > 30:
+            return []
+        return [(cx + math.cos(a0 + math.pi) * r, cy + math.sin(a0 + math.pi) * r, "exit")
+                for cx, cy, r, a0, _pv, _w in self.hook_geo()]
 
     def update(self, dt):
-        p, k, C = self.p, self.k, self.C
-        self.rot += math.radians(p["rot"]) * dt
+        p, k = self.p, self.k
+        for h in self.hooks:
+            h["th"] += h["w"] * dt
+            h["flip"] -= dt
+            if h["flip"] <= 0:  # иногда дуга разворачивается и меняет скорость
+                h["w"] = -h["w"] * self.rng.uniform(0.8, 1.25)
+                h["flip"] = self.rng.uniform(2, 7)
+        geo = self.hook_geo()
+        x0, y0, x1, y1 = self.box()
         TH = p["thick"] * k
-        traps = self.traps_geo()
         new = []
+        room = self.cap() - len(self.balls)
         for b in self.balls:
-            self.move(b, dt)
-            if self.inside_circle(b, C[0], C[1], p["arena"] * k):
-                self.ping()
-            inside = 0
-            for ax, ay, ra, a0, gap in traps:
-                dx, dy = b["x"] - ax, b["y"] - ay
+            self.move(b, dt, g=0)
+            for cx, cy, r, a0, (px, py), w in geo:
+                dx, dy = b["x"] - cx, b["y"] - cy
                 d = math.hypot(dx, dy) or 1
-                if d < ra:
-                    inside += 1
-                if abs(d - ra) < b["r"] + TH / 2:
-                    ang = (math.atan2(dy, dx) - a0) % TAU
-                    if gap / 2 < ang < TAU - gap / 2:  # попали в саму дугу, а не в проём
-                        ux, uy = dx / d, dy / d
-                        if d < ra:
-                            kk = ra - TH / 2 - b["r"]
-                            hit = self.reflect(b, ux, uy)
-                        else:
-                            kk = ra + TH / 2 + b["r"]
-                            hit = self.reflect(b, -ux, -uy)
-                        b["x"], b["y"] = ax + ux * kk, ay + uy * kk
-                        if hit:
-                            self.ping()
-            in_lens = inside >= 1  # заскочил в ловушку через проём
-            if in_lens and not b.get("lens") and b["cd"] <= 0 and len(self.balls) + len(new) < p["max"]:
-                nb = self.new_ball(x=b["x"], y=b["y"], c=b["c"] + 0.08)
-                nb["cd"] = b["cd"] = 0.5
-                new.append(nb)
-                self.count += 1
-                self.burst(b["x"], b["y"], self.col(b["c"]), 6, 150)
-                self.ping(idx=self.count)
-            b["lens"] = in_lens
+                if abs(d - r) > b["r"] + TH / 2:
+                    continue
+                if (math.atan2(dy, dx) - a0) % TAU > math.pi:  # вторая половина круга — дуги там нет
+                    continue
+                ux, uy = dx / d, dy / d
+                side = 1 if d > r else -1
+                kk = r + side * (TH / 2 + b["r"])
+                b["x"], b["y"] = cx + ux * kk, cy + uy * kk
+                nx, ny = -side * ux, -side * uy
+                self.reflect(b, nx, ny, jitter=60)
+                # дуга толкает шарик: скорость точки дуги вокруг шарнира
+                tx, ty = -(b["y"] - py) * w, (b["x"] - px) * w
+                push = tx * -nx + ty * -ny
+                if push > 0:
+                    b["vx"] += -nx * push * 0.6
+                    b["vy"] += -ny * push * 0.6
+                if b["cd"] <= 0:
+                    b["cd"] = p["cool"]
+                    b["c"] = int(b["c"]) + 1
+                    if room > len(new):
+                        self.flashes.append([b["x"], b["y"], self.t, self.ball_rgb(b)])
+                        nb = self.new_ball(x=b["x"] + nx * b["r"], y=b["y"] + ny * b["r"], c=b["c"],
+                                           angle=math.atan2(b["vy"], b["vx"]) + self.rng.uniform(0.5, 1.2))
+                        nb["cd"] = p["cool"]
+                        new.append(nb)
+                        self.count += 1
+                        self.ping(idx=self.count)
+            # стенки квадрата
+            if b["x"] < x0 + b["r"]:
+                b["x"], b["vx"] = x0 + b["r"], abs(b["vx"])
+            if b["x"] > x1 - b["r"]:
+                b["x"], b["vx"] = x1 - b["r"], -abs(b["vx"])
+            if b["y"] < y0 + b["r"]:
+                b["y"], b["vy"] = y0 + b["r"], abs(b["vy"])
+            if b["y"] > y1 - b["r"]:
+                b["y"], b["vy"] = y1 - b["r"], -abs(b["vy"])
+            sp = math.hypot(b["vx"], b["vy"]) or 1
+            want = p["speed"] * k
+            f = 1 + (want / sp - 1) * min(1.0, dt * 1.5)  # скорость плавно возвращается к обычной
+            b["vx"] *= f
+            b["vy"] *= f
         self.balls.extend(new)
-        if len(self.balls) >= p["max"] and self.reset_at is None:
-            self.reset_at = self.t + 4
+        self.collide_balls()
+        if len(self.balls) >= p["max"]:
+            if self.full_at is None:
+                self.full_at = self.t
+            if self.t - self.full_at > 3 and self.reset_at is None:
+                self.reset_at = self.t + 1
+
+    def collide_balls(self):
+        """Шарики толкаются друг с другом — к концу квадрат плотно забит."""
+        if len(self.balls) < 2:
+            return
+        cell = self.p["ball"] * self.k * 2.2
+        grid = {}
+        for i, b in enumerate(self.balls):
+            grid.setdefault((int(b["x"] // cell), int(b["y"] // cell)), []).append(i)
+        B = self.balls
+        for (gx, gy), idx in grid.items():
+            for ox, oy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 1)):
+                other = grid.get((gx + ox, gy + oy))
+                if not other:
+                    continue
+                for i in idx:
+                    a = B[i]
+                    for j in other:
+                        if (ox, oy) == (0, 0) and j <= i:
+                            continue
+                        c = B[j]
+                        dx, dy = c["x"] - a["x"], c["y"] - a["y"]
+                        rr = a["r"] + c["r"]
+                        d2 = dx * dx + dy * dy
+                        if d2 >= rr * rr or d2 == 0:
+                            continue
+                        d = math.sqrt(d2)
+                        nx, ny = dx / d, dy / d
+                        o = (rr - d) / 2
+                        a["x"] -= nx * o
+                        a["y"] -= ny * o
+                        c["x"] += nx * o
+                        c["y"] += ny * o
+                        vn = (c["vx"] - a["vx"]) * nx + (c["vy"] - a["vy"]) * ny
+                        if vn < 0:
+                            a["vx"] += vn * nx
+                            a["vy"] += vn * ny
+                            c["vx"] -= vn * nx
+                            c["vy"] -= vn * ny
 
     def paint(self, ctx):
-        p, k, C = self.p, self.k, self.C
-        self.arc(ctx, C[0], C[1], p["arena"] * k + 3 * k, 0, TAU, self.col(0.6), 5 * k)
-        for i, (ax, ay, ra, a0, gap) in enumerate(self.traps_geo()):
-            self.arc(ctx, ax, ay, ra, a0 + gap / 2, a0 + TAU - gap / 2, self.col(0.15 + i * 0.4), p["thick"] * k)
+        p, k = self.p, self.k
+        x0, y0, x1, y1 = self.box()
+        wall = (0.88, 0.88, 0.9) if p.get("palette") != "chroma" else self.col(0.5)
+        hook = (0.55, 0.55, 0.58) if p.get("palette") != "chroma" else self.col(0.5)
+        ctx.new_path()
+        ctx.rectangle(x0, y0, x1 - x0, y1 - y0)
+        ctx.set_source_rgb(*wall)
+        ctx.set_line_width(3 * k)
+        ctx.stroke()
+        for cx, cy, r, a0, _pv, _w in self.hook_geo():
+            ctx.new_path()
+            ctx.arc(cx, cy, r, a0, a0 + math.pi)
+            ctx.set_source_rgb(*hook)
+            ctx.set_line_width(p["thick"] * k)
+            ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+            ctx.stroke()
+        self.flashes = [f for f in self.flashes if self.t - f[2] < 0.4][-60:]
+        for x, y, t0, c in self.flashes:  # вспышка-кольцо на месте деления
+            a = (self.t - t0) / 0.4
+            ctx.new_path()
+            ctx.arc(x, y, p["ball"] * k * (1.5 + 2.5 * a), 0, TAU)
+            ctx.set_source_rgba(*c, 0.8 * (1 - a))
+            ctx.set_line_width(2 * k)
+            ctx.stroke()
+        for x, y in self.corners():
+            ctx.new_path()
+            ctx.arc(x, y, 6 * k, 0, TAU)
+            ctx.set_source_rgb(*wall)
+            ctx.fill()
+            ctx.new_path()
+            ctx.arc(x, y, 3.5 * k, 0, TAU)
+            ctx.set_source_rgb(*self.bgc)
+            ctx.fill()
 
     def info(self):
         return f"Шариков: {len(self.balls)}"
@@ -1968,7 +2097,7 @@ class Spiro(Base):
 
 
 # «Ловушки-размножители» (Traps) пока убраны из списка — ждём пример, как они должны выглядеть
-CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Spikes, Plinko, Pendulum,
+CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Spikes, Plinko, Pendulum,
                               PaintWar, Strings, Bubbles, Spiro)}
 PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}
 PRESETS = {k: {d["id"]: d["default"] for d in c.PARAMS} for k, c in CLASSES.items()}  # совместимость
