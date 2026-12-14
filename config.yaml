@@ -77,7 +77,7 @@ describe:
     series: "#сериал #моменты #кино #shorts"
   # templates:            # свой шаблон текста (необязательно). Поля: {title} {series} {season} {episode}
   #   series: "{title}\n\nСериал: {series}, сезон {season}, серия {episode}\n{hashtags}"
-  #                       # {streamer} {video_title} {author} {source_url} {about} {caption} {hashtags}
+  #                       # {streamer} {channel_url} {video_title} {author} {source_url} {about} {caption} {hashtags}
 
 zalip:                    # залипалки снизу
   drama: true             # «Почти победа»: когда шарик рядом с выходом или шипом — замедление, приближение,
