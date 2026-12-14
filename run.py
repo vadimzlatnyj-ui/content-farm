@@ -16,8 +16,9 @@ if len(sys.argv) >= 4 and sys.argv[1] == "--finish-update":  # новая вер
     finish(sys.argv[2], int(sys.argv[3]))
     sys.exit(0)
 
-from farm import store
+from farm import netfix, store
 
+netfix.apply()  # streamlink + yt-dlp вместе ломали запросы yt-dlp
 store.load_env()
 
 
