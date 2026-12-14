@@ -1313,6 +1313,239 @@ class Traps(Base):
         return f"Шариков: {len(self.balls)}"
 
 
+class Gears(Base):
+    ID = "gears"
+    NAME = "Шестерёнки-размножители"
+    DESC = ("Планетарная передача: три шестерёнки на спицах катятся по зубчатому кольцу. "
+            "Кубики падают вниз; задела шестерёнка — кубик вспыхивает, меняет цвет и делится")
+    PARAMS = [
+        P("arena", "Размер кольца", "int", 235, 160, 285, 5),
+        P("planets", "Шестерёнок", "int", 3, 2, 5),
+        P("planet", "Размер шестерёнок", "float", 0.24, 0.14, 0.32, 0.01),
+        P("rot", "Скорость вращения, °/с", "int", 35, 5, 150, 1),
+        P("max", "Максимум кубиков", "int", 60, 5, 300, 5),
+        P("ball", "Размер кубика", "float", 8, 4, 16, 0.5),
+        P("grav", "Гравитация", "int", 500, 0, 1500, 10),
+        P("speed", "Скорость отскока", "int", 300, 100, 800, 10),
+        P("cool", "Пауза между делениями кубика, с", "float", 1.0, 0.2, 4, 0.1),
+        P("fill", "За сколько секунд кубиков станет максимум", "int", 35, 10, 120, 1),
+    ]
+    VIVID = Traps.VIVID
+    ball_rgb = Traps.ball_rgb
+    cap = Traps.cap
+
+    def reset(self):
+        self.car = self.rng.random() * TAU  # поворот спиц
+        self.spin = 0.0                      # поворот самих шестерёнок
+        self.dirn = self.rng.choice((-1, 1))
+        self.flashes = []
+        self.full_at = None
+        self.t0 = self.t
+        for _ in range(3):
+            b = self.new_ball(x=self.C[0] + self.rng.uniform(-150, 150) * self.k,
+                              y=self.C[1] + self.rng.uniform(80, 200) * self.k, c=self.rng.randrange(8))
+            b["va"] = self.rng.uniform(-4, 4)
+            self.balls.append(b)
+
+    def geo(self):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        rp = R * p["planet"]
+        L = R - rp - 14 * k
+        n = int(p["planets"])
+        pl = [(C[0] + math.cos(self.car + i * TAU / n) * L, C[1] + math.sin(self.car + i * TAU / n) * L)
+              for i in range(n)]
+        return R, rp, L, R * 0.085, pl
+
+    def tension_targets(self):
+        if len(self.balls) > 25:
+            return []
+        R, rp, L, rs, pl = self.geo()
+        C = self.C
+        out = []
+        for x, y in pl:  # где шестерёнка ближе всего к кольцу — там давит
+            a = math.atan2(y - C[1], x - C[0])
+            out.append((C[0] + math.cos(a) * (L + rp), C[1] + math.sin(a) * (L + rp), "spike"))
+        return out
+
+    def update(self, dt):
+        p, k, C = self.p, self.k, self.C
+        w = math.radians(p["rot"]) * self.dirn
+        self.car += w * dt
+        R, rp, L, rs, pl = self.geo()
+        self.spin += w * (1 - R / rp) * dt  # шестерёнка катится по внутренним зубцам кольца
+        room = self.cap() - len(self.balls)
+        new = []
+        for b in self.balls:
+            self.move(b, dt)
+            if self.inside_circle(b, C[0], C[1], R - 9 * k, jitter=40):
+                self.ping()
+            self.outside_circle(b, C[0], C[1], rs + 6 * k, jitter=40)
+            for x, y in pl:
+                self.segment(b, C[0], C[1], x, y, jitter=40)
+            for x, y in pl:
+                dx, dy = b["x"] - x, b["y"] - y
+                d = math.hypot(dx, dy) or 1
+                if d >= rp + 7 * k + b["r"]:
+                    continue
+                nx, ny = dx / d, dy / d
+                b["x"], b["y"] = x + nx * (rp + 7 * k + b["r"]), y + ny * (rp + 7 * k + b["r"])
+                self.reflect(b, -nx, -ny, jitter=80)
+                # шестерёнка подбрасывает кубик: скорость её края
+                vx = -(b["y"] - C[1]) * w
+                vy = (b["x"] - C[0]) * w
+                b["vx"] += vx * 0.5 + nx * 60 * k
+                b["vy"] += vy * 0.5 + ny * 60 * k
+                b["va"] = self.rng.uniform(-8, 8)
+                if b["cd"] <= 0:
+                    b["cd"] = p["cool"]
+                    b["c"] = int(b["c"]) + 1
+                    self.flashes.append([b["x"], b["y"], self.t, self.ball_rgb(b)])
+                    if room > len(new):
+                        nb = self.new_ball(x=b["x"] + nx * b["r"], y=b["y"] + ny * b["r"], c=b["c"] + 3,
+                                           angle=math.atan2(ny, nx) + self.rng.uniform(-0.8, 0.8))
+                        nb["cd"] = p["cool"]
+                        nb["va"] = self.rng.uniform(-8, 8)
+                        new.append(nb)
+                        self.count += 1
+                        self.ping(idx=self.count)
+            s = math.hypot(b["vx"], b["vy"])
+            mx = 1400 * k
+            if s > mx:
+                b["vx"] *= mx / s
+                b["vy"] *= mx / s
+        self.balls.extend(new)
+        Traps.collide_balls(self)
+        if len(self.balls) >= p["max"]:
+            if self.full_at is None:
+                self.full_at = self.t
+            if self.t - self.full_at > 4 and self.reset_at is None:
+                self.reset_at = self.t + 1
+
+    def keep_speed(self, b):  # отскок под гравитацией — без разгона до постоянной скорости
+        s = math.hypot(b["vx"], b["vy"])
+        mn = self.p["speed"] * self.k * 0.5
+        if s < mn:
+            f = mn / (s or 1)
+            b["vx"] *= f
+            b["vy"] *= f
+
+    def gear(self, ctx, x, y, r, teeth, ang, tooth):
+        metal = self.metal
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(ang)
+        for i in range(teeth):
+            ctx.save()
+            ctx.rotate(i * TAU / teeth)
+            ctx.rectangle(r - 2 * self.k, -tooth * 0.55, tooth + 2 * self.k, tooth * 1.1)
+            ctx.restore()
+        ctx.set_source_rgb(*[c * 0.8 for c in metal])
+        ctx.fill()
+        g = cairo.RadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r)
+        g.add_color_stop_rgb(0, *[min(1, c * 1.15) for c in metal])
+        g.add_color_stop_rgb(1, *[c * 0.75 for c in metal])
+        ctx.new_path()
+        ctx.arc(0, 0, r, 0, TAU)
+        ctx.set_source(g)
+        ctx.fill()
+        ctx.new_path()
+        ctx.arc(0, 0, r * 0.72, 0, TAU)
+        ctx.set_source_rgba(1, 1, 1, 0.25)
+        ctx.set_line_width(1.5 * self.k)
+        ctx.stroke()
+        ctx.set_source_rgba(0.2, 0.2, 0.22, 0.8)
+        for i in range(5):  # заклёпки
+            a = i * TAU / 5
+            ctx.new_path()
+            ctx.arc(math.cos(a) * r * 0.45, math.sin(a) * r * 0.45, 1.6 * self.k, 0, TAU)
+            ctx.fill()
+        ctx.new_path()
+        ctx.arc(0, 0, 3 * self.k, 0, TAU)
+        ctx.set_source_rgb(0.25, 0.25, 0.28)
+        ctx.fill()
+        ctx.restore()
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        chroma = p.get("palette") == "chroma"
+        self.metal = self.col(0.5) if chroma else (0.7, 0.71, 0.74)
+        R, rp, L, rs, pl = self.geo()
+        band = R * 0.14
+        # толстое кольцо
+        g = cairo.LinearGradient(C[0] - R, C[1] - R, C[0] + R, C[1] + R)
+        g.add_color_stop_rgb(0, *[min(1, c * 1.2) for c in self.metal])
+        g.add_color_stop_rgb(1, *[c * 0.8 for c in self.metal])
+        ctx.new_path()
+        ctx.arc(C[0], C[1], R + band / 2, 0, TAU)
+        ctx.set_source(g)
+        ctx.set_line_width(band)
+        ctx.stroke()
+        ctx.new_path()
+        ctx.arc(C[0], C[1], R + band, 0, TAU)
+        ctx.set_source_rgba(1, 1, 1, 0.6)
+        ctx.set_line_width(2 * k)
+        ctx.stroke()
+        # внутренние зубцы кольца
+        n = int(R / (4.2 * k))
+        ctx.save()
+        ctx.translate(*C)
+        ctx.rotate(0)
+        for i in range(n):
+            ctx.save()
+            ctx.rotate(i * TAU / n)
+            ctx.rectangle(R - 8 * k, -1.6 * k, 8 * k, 3.2 * k)
+            ctx.restore()
+        ctx.set_source_rgb(*[c * 0.85 for c in self.metal])
+        ctx.fill()
+        ctx.restore()
+        # спицы и шестерёнки
+        for x, y in pl:
+            ctx.new_path()
+            ctx.move_to(*C)
+            ctx.line_to(x, y)
+            ctx.set_source_rgb(*[c * 0.9 for c in self.metal])
+            ctx.set_line_width(11 * k)
+            ctx.stroke()
+        tooth = 9 * k
+        nt = max(8, int(rp / (7 * k)))
+        for i, (x, y) in enumerate(pl):
+            self.gear(ctx, x, y, rp, nt, self.spin, tooth)
+        self.gear(ctx, C[0], C[1], rs, 10, -self.car * 2, 6 * k)
+        # вспышки
+        self.flashes = [f for f in self.flashes if self.t - f[2] < 0.4][-40:]
+        for x, y, t0, c in self.flashes:
+            a = (self.t - t0) / 0.4
+            ctx.new_path()
+            ctx.arc(x, y, p["ball"] * k * (1.6 + 2.2 * a), 0, TAU)
+            ctx.set_source_rgba(1, 1, 1, 0.85 * (1 - a))
+            ctx.set_line_width(2 * k)
+            ctx.stroke()
+
+    def draw_balls(self, ctx, balls=None):
+        """Кубики вместо шариков."""
+        for b in (self.balls + self.flyers if balls is None else balls):
+            c = self.ball_rgb(b)
+            s = b["r"] * 1.5
+            ctx.save()
+            ctx.translate(b["x"], b["y"])
+            ctx.rotate(b["a"])
+            if self.p["glow"] > 0 and len(self.balls) < 80:
+                ctx.rectangle(-s * 0.9, -s * 0.9, s * 1.8, s * 1.8)
+                ctx.set_source_rgba(*c, 0.25 * self.p["glow"])
+                ctx.fill()
+            ctx.rectangle(-s / 2, -s / 2, s, s)
+            ctx.set_source_rgb(*c)
+            ctx.fill()
+            ctx.rectangle(-s / 2, -s / 2, s, s * 0.35)
+            ctx.set_source_rgba(1, 1, 1, 0.3)
+            ctx.fill()
+            ctx.restore()
+
+    def info(self):
+        return f"Кубиков: {len(self.balls)}"
+
+
 class Spikes(Base):
     ID = "spikes"
     NAME = "Шахта с шипами"
@@ -2097,7 +2330,7 @@ class Spiro(Base):
 
 
 # «Ловушки-размножители» (Traps) пока убраны из списка — ждём пример, как они должны выглядеть
-CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Spikes, Plinko, Pendulum,
+CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Gears, Spikes, Plinko, Pendulum,
                               PaintWar, Strings, Bubbles, Spiro)}
 PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}
 PRESETS = {k: {d["id"]: d["default"] for d in c.PARAMS} for k, c in CLASSES.items()}  # совместимость

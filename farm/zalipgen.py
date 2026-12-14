@@ -89,7 +89,14 @@ def enabled_kinds(cfg):
     """Включённые пресеты."""
     kinds = cfg["zalip"].get("kinds")
     out = [k for k in (kinds or []) if k in zalip.CLASSES]
+    # пресеты, которых ещё не было, когда список сохраняли, включены сами (пока их не выключат)
+    known = set(cfg["zalip"].get("kinds_known") or OLD_KNOWN)
+    out += [k for k in zalip.CLASSES if k not in known and k not in out]
     return out or list(zalip.CLASSES)
+
+
+OLD_KNOWN = ("rings", "polygons", "grow", "breaker", "multiply", "traps", "spikes", "plinko", "pendulum",
+             "paintwar", "strings", "bubbles", "spiro", "hypno", "almost")
 
 
 def pool_sources(cfg):

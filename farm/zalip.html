@@ -189,7 +189,8 @@ document.addEventListener('input',e=>{const t=e.target;if(!t.dataset.p)return;co
 document.addEventListener('change',async e=>{const t=e.target;
  if(t.dataset.kind){const list=[...document.querySelectorAll('[data-kind]')].filter(x=>x.checked).map(x=>x.dataset.kind);
   if(!list.length){t.checked=true;status('Нужен хотя бы один пресет',true);return}
-  await post('/api/settings',{zalip:{kinds:list}});loadZ()}
+  const known=[...document.querySelectorAll('[data-kind]')].map(x=>x.dataset.kind);
+  await post('/api/settings',{zalip:{kinds:list,kinds_known:known}});loadZ()}
  if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;await post('/api/settings',patchOf(t.dataset.s,v));status('Сохранено');loadZ()}});
 document.addEventListener('click',async e=>{
  if(e.target.closest('input,label'))return;
