@@ -14,6 +14,7 @@ datas = [
     (os.path.join(ROOT, "fonts"), "fonts"),  # свободные шрифты (OFL) для надписей и субтитров
     (os.path.join(ROOT, "ad_default", "ad_midrolls"), os.path.join("ad_default", "ad_midrolls")),
     (os.path.join(ROOT, "ad_default", "ad_banners"), os.path.join("ad_default", "ad_banners")),
+    (os.path.join(ROOT, "ad_default", "streamer_banners"), os.path.join("ad_default", "streamer_banners")),
 ]
 binaries = []
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("farm") + ["tzdata"]

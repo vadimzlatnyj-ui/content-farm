@@ -88,6 +88,8 @@ def main():
     _quiet_disconnects()
 
     store.log("Ферма", "запуск")
+    from farm import campaigns
+    campaigns.apply()
     recorder.start_all()
     from farm import updater
     for fn in (pipeline.montage_loop, publisher.loop, pipeline.cleanup_loop, updater.loop):
