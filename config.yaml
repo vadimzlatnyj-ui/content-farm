@@ -131,6 +131,8 @@ cleanup:
   delete_published_after_days: 3  # опубликованные ролики удаляются с диска
   min_free_gb: 10                 # если места меньше — запись ставится на паузу
 
+keep_awake: true          # пока есть задания, Windows не уходит в сон
+resume_after_reboot: true # перезагрузился посреди нарезки — ферма запустится сама и продолжит
 font: Montserrat          # шрифт надписей и субтитров: Montserrat, Russo One или PT Sans —
                           # только свободные шрифты (лицензия OFL, папка fonts), можно в коммерческих роликах
 panel_port: 8000

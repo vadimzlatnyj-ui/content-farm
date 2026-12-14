@@ -137,6 +137,11 @@ dialog::backdrop{background:#0009}
     </div>
   </div>
 
+  <div class="card" style="margin-bottom:14px" id="autoCard"><h2>🌙 Работа на ночь</h2>
+    <div class="row"><label><input type="checkbox" data-t="resume_after_reboot"> Если компьютер перезагрузится во время нарезки — запустить ферму и продолжить</label></div>
+    <p class="hint" style="margin:0 0 8px">Ферма стоит в автозагрузке Windows, только пока в очереди есть задания. Очередь пуста — с Windows не запускается. Прерванная серия начнётся заново, готовые ролики останутся. Браузер при таком запуске не открывается: панель — по адресу http://localhost:8000.</p>
+    <div class="row"><label><input type="checkbox" data-t="keep_awake"> Не давать компьютеру уснуть, пока есть задания</label></div>
+  </div>
   <div class="card" style="margin-bottom:14px" id="updCard"><h2>🔄 Обновление <span class="pill" id="pUpd">…</span></h2>
     <p class="hint" style="margin:0 0 8px" id="updNow"></p>
     <div class="keys">
@@ -467,6 +472,7 @@ async function loadGpu(){try{const g=await (await fetch('/api/gpu')).json();cons
 $('gpuInst').onclick=async()=>{if(!confirm('Скачать библиотеки NVIDIA (~1 ГБ) с pypi.org?'))return;await fetch('/api/gpu/install',{method:'POST'});loadGpu()};
 $('gpuDel').onclick=async()=>{if(!confirm('Удалить библиотеки NVIDIA? Речь будет распознаваться на процессоре.'))return;await fetch('/api/gpu/remove',{method:'POST'});loadGpu()};
 loadGpu();
+
 async function loadKeys(){const k=await (await fetch('/api/keys')).json();
  CLOUD=k.cloud;KN2.cloud=cloudEnv();const sv=CLOUD.services[CLOUD.service];
  if(!$('cloudSvc').options.length)$('cloudSvc').innerHTML=Object.entries(CLOUD.services).map(([id,s])=>`<option value="${esc(id)}">${esc(s.name)}</option>`).join('');

@@ -203,8 +203,10 @@ def api_status():
     for c in st["clips"]:
         counts[c["status"]] = counts.get(c["status"], 0) + 1
     return {
-        "config": {k: cfg.get(k) for k in ("streamers", "record", "montage", "ad", "publish", "cleanup", "zalip",
-                                           "sources", "describe")},
+        "config": {**{k: cfg.get(k) for k in ("streamers", "record", "montage", "ad", "publish", "cleanup", "zalip",
+                                              "sources", "describe")},
+                   "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
+                   "resume_after_reboot": cfg.get("resume_after_reboot", True)},
         "jobs": st["jobs"][-150:][::-1],
         "inbox": store.INBOX,
         "ffmpeg": bool(store.FFMPEG),
@@ -238,7 +240,7 @@ def _fill_descriptions():
 
 @app.post("/api/settings")
 def api_settings(patch: dict = Body(...)):
-    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe", "font"}
+    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe", "font", "keep_awake", "resume_after_reboot"}
     patch = {k: v for k, v in patch.items() if k in allowed}
     store.set_override(patch)
     if "streamers" in patch:

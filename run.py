@@ -36,7 +36,9 @@ def _quiet_disconnects():
 
 
 def main():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--autostart"]
+    if "--autostart" in sys.argv and not any(j["status"] in ("queued", "working") for j in store.state()["jobs"]):
+        return  # запущены Windows, а продолжать нечего — не запускаемся
     if not store.FFMPEG:
         print("Не найден ffmpeg. Положи ffmpeg.exe рядом с программой или установи: winget install Gyan.FFmpeg")
         if store.FROZEN:
@@ -90,6 +92,11 @@ def main():
     from farm import updater
     for fn in (pipeline.montage_loop, publisher.loop, pipeline.cleanup_loop, updater.loop):
         threading.Thread(target=fn, daemon=True).start()
+    from farm import winauto
+    winauto.start()
+    queued = sum(1 for j in store.state()["jobs"] if j["status"] in ("queued", "working"))
+    if queued:
+        store.log("Ферма", f"продолжаю задания: {queued} в очереди (прерванное начнётся заново)")
     from farm import remote
     port = int(os.environ.get("FARM_PORT") or store.config().get("panel_port", 8000))
     host = os.environ.get("FARM_HOST", "127.0.0.1")
@@ -103,7 +110,7 @@ def main():
             remote.start_lan(panel.app)
             for u in remote.lan_urls():
                 print(f"  С телефона (та же сеть Wi‑Fi): {u}")
-        if not os.environ.get("FARM_NO_BROWSER"):
+        if not os.environ.get("FARM_NO_BROWSER") and "--autostart" not in sys.argv:
             threading.Timer(2, lambda: webbrowser.open(f"http://localhost:{port}")).start()
     uvicorn.run(panel.app, host=host, port=port, log_level="warning", log_config=None)
 
