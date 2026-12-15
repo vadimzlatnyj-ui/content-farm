@@ -33,10 +33,27 @@ INBOX_SERIES = os.path.join(INBOX, "series")
 for d in (DATA, RECORDS, CLIPS, POOL, OWN_ZALIP, READY, DOWNLOADS, INBOX_VIDEOS, INBOX_SERIES):
     os.makedirs(d, exist_ok=True)
 
-# встроенные файлы рекламы (мидроллы и баннер Playerok) — один раз копируются в assets
+# встроенные файлы рекламы (мидроллы и баннер Playerok) — один раз копируются в assets.
+# При смене кампании (новая версия набора) прежние встроенные файлы уходят в assets/ad_archive
+AD_SET = "newyear-2026"
+AD_RETIRED = {"ad_banners": ["playerok_standard.mp4"],
+              "ad_midrolls": ["banner_car_centr.mp4", "banner_pers_centr.mp4", "midroll3.mp4"]}
 _mark = os.path.join(DATA, "ad_default.done")
-if not os.path.exists(_mark) and os.path.isdir(os.path.join(RES, "ad_default")):
+try:
+    with open(_mark, encoding="utf-8") as _f:
+        _have = _f.read().strip()
+except OSError:
+    _have = None
+if _have != AD_SET and os.path.isdir(os.path.join(RES, "ad_default")):
     try:
+        if _have is not None:  # было старое встроенное — убираем в архив (не удаляем)
+            _arch = os.path.join(ROOT, "assets", "ad_archive")
+            for _sub, _names in AD_RETIRED.items():
+                for _n in _names:
+                    _p = os.path.join(ROOT, "assets", _sub, _n)
+                    if os.path.exists(_p):
+                        os.makedirs(_arch, exist_ok=True)
+                        os.replace(_p, os.path.join(_arch, _n))
         for _sub in ("ad_midrolls", "ad_banners"):
             _src, _dst = os.path.join(RES, "ad_default", _sub), os.path.join(ROOT, "assets", _sub)
             if not os.path.isdir(_src):
@@ -46,8 +63,8 @@ if not os.path.exists(_mark) and os.path.isdir(os.path.join(RES, "ad_default")):
                 if not os.path.exists(os.path.join(_dst, _n)):
                     shutil.copyfile(os.path.join(_src, _n), os.path.join(_dst, _n) + ".part")
                     os.replace(os.path.join(_dst, _n) + ".part", os.path.join(_dst, _n))
-        with open(_mark, "w") as _f:
-            _f.write("ok")
+        with open(_mark, "w", encoding="utf-8") as _f:
+            _f.write(AD_SET)
     except OSError:
         pass
 
