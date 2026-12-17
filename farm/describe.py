@@ -66,10 +66,10 @@ def hashtags(clip, cfg):
     dc = cfg.get("describe", {}) or {}
     kind = clip.get("kind") or "stream"
     meta = clip.get("meta") or {}
-    out = []
+    must = [t if t.startswith("#") else "#" + t for t in str(meta.get("tags_extra") or "").split()]
+    out = list(must)  # хэштеги из ТЗ — первыми и все, без них ролик не примут
     for w in (meta.get("series"), meta.get("streamer"), meta.get("author")):
         out.append(tag(w))
-    out += [t if t.startswith("#") else "#" + t for t in str(meta.get("tags_extra") or "").split()]
     out += ["#" + t.lstrip("#") for t in clip.get("ai_tags") or [] if t]
     base = (dc.get("hashtags") or {}).get(kind, DEFAULT_TAGS.get(kind, ""))
     out += [t if t.startswith("#") else "#" + t for t in str(base).split()]
@@ -79,7 +79,7 @@ def hashtags(clip, cfg):
         if len(t) > 1 and t.lower() not in seen:
             seen.add(t.lower())
             res.append(t)
-    return " ".join(res[: int(dc.get("max_tags", 10) or 10)])
+    return " ".join(res[: max(len(must), int(dc.get("max_tags", 10) or 10))])
 
 
 def build(clip, cfg=None):
@@ -101,6 +101,10 @@ def build(clip, cfg=None):
         text = tpl.format(**vals)
     except (KeyError, IndexError, ValueError):
         text = DEFAULT_TEMPLATES.get(kind, "{title}").format(**vals)
+    extra = str(meta.get("desc_extra") or "").replace("\\n", "\n").strip()
+    if extra:  # обязательные строки из ТЗ (ссылки и т. п.) — перед хэштегами
+        h = vals["hashtags"]
+        text = text.replace(h, extra + "\n\n" + h, 1) if h and h in text else text + "\n\n" + extra
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
 

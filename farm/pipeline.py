@@ -259,7 +259,8 @@ def ad_settings(cfg, force=False):
     return out
 
 
-def make_short(out, top_video, start, duration, title, subs, cfg, layout="split", ad=None, zalip_src=None):
+def make_short(out, top_video, start, duration, title, subs, cfg, layout="split", ad=None, zalip_src=None,
+               bleeps=None):
     """ad: True/False — реклама в этом ролике; None — как в настройках.
     Реклама ставится по регламенту (ads.plan): баннер, мидролл со стоп-кадром или свой интервал."""
     from . import ads
@@ -276,14 +277,14 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
     target = out[:-4] + ".base.mp4" if mid else out
     if layout in ("full", "crop"):
         compose.compose(target, None, top_video, top_start=start, duration=duration, title=title,
-                        subtitles=subs, ad=ad_c, family=cfg.get("font", "Montserrat"), layout=layout)
+                        subtitles=subs, ad=ad_c, family=cfg.get("font", "Montserrat"), layout=layout, bleeps=bleeps)
     else:
         zv, zs, zw, loop = zalip_src or pick_zalip(duration, cfg)
         vol = float(cfg["zalip"].get("ping_volume", 0.15))
         compose.compose(target, zv, top_video, top_start=start, duration=duration, title=title,
                         subtitles=subs, ad=ad_c, bottom_start=zs, bottom_loop=loop,
                         pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Montserrat"),
-                        bottom_fill=pick_fill(zv, cfg))
+                        bottom_fill=pick_fill(zv, cfg), bleeps=bleeps)
     if mid:
         try:
             ads.insert_midroll(target, out, mid["at"], mid["file"], ad_cfg, layout_full=layout in ("full", "crop"))
@@ -359,6 +360,10 @@ def apply_streamer(cfg, s):
             pass
     if m["clip_max"] < m["clip_min"] + 5:
         m["clip_max"] = m["clip_min"] + 5
+    if s.get("bleep") in (True, False):
+        m["bleep"] = s["bleep"]
+    if s.get("subtitles") is True:
+        m["subtitles"] = True
     if s.get("banner"):  # свой баннер стримера — стандартный, на весь ролик
         cfg["ad"] = {**cfg.get("ad", {}), "image": s["banner"], "mode": "banner",
                      "chroma": "none" if str(s["banner"]).lower().endswith((".png", ".webp", ".gif")) else "auto"}
@@ -385,6 +390,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         meta["channel_url"] = recorder.stream_url(s)
         if s.get("hashtags"):
             meta["tags_extra"] = s["hashtags"]
+        if s.get("desc_extra"):
+            meta["desc_extra"] = s["desc_extra"]
         if s.get("brief"):
             store.log("Монтаж", f"{name}: режу по ТЗ стримера {s['channel']}")
     fname = os.path.basename(path)
@@ -420,8 +427,13 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         out = os.path.join(out_dir, f"short_{cid}.mp4")
         d = mo["end"] - mo["start"]
         subs = highlights.subtitle_lines(transcript, mo["start"], mo["end"]) if cfg["montage"].get("subtitles", True) else None
+        bl = None
+        if cfg["montage"].get("bleep"):  # запикивание мата: звук и субтитры
+            from . import bleep
+            bl = bleep.intervals(transcript, mo["start"], mo["end"]) or None
+            subs = bleep.mask_subs(subs) if subs else subs
         try:
-            make_short(out, path, mo["start"], d, mo.get("title", ""), subs, cfg, layout, ad)
+            make_short(out, path, mo["start"], d, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl)
         except Exception as e:  # noqa: BLE001
             store.log("Монтаж", f"ошибка сборки: {e}")
             if os.path.exists(out):

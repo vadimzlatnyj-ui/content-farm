@@ -473,14 +473,16 @@ function briefForm(s,i){const sel=(v,o)=>o.map(([k,n])=>`<option value="${k}" ${
   <label class="f">Ширина баннера, px<input type="number" min="300" max="1080" data-sf="banner_width" data-i="${i}" value="${esc(s.banner_width||'')}" placeholder="860"></label>
   <label class="f">Где баннер<select data-sf="banner_pos" data-i="${i}">${sel(s.banner_pos||'',[['','как в настройках'],['rules','чуть выше центра'],['center','по центру'],['top','сверху'],['bottom','снизу']])}</select></label>
   <label class="f">Свои хэштеги<input data-sf="hashtags" data-i="${i}" value="${esc(s.hashtags||'')}" placeholder="#valorant #валорант"></label>
+  <label class="f">Запикивать мат<select data-sf="bleep" data-i="${i}">${sel(s.bleep===true?'true':s.bleep===false?'false':'',[['','как в настройках'],['true','да — звук и субтитры'],['false','нет']])}</select></label>
  </div>
+ <label class="f" style="display:block">Обязательные строки в описание (ссылки из ТЗ)<textarea data-sf="desc_extra" data-i="${i}" rows="3" style="width:100%" placeholder="Ссылка на стрим: www.twitch.tv/...">${esc(s.desc_extra||'')}</textarea></label>
  <div class="row"><input type="file" data-sbf="${esc(s.channel)}" accept="image/*,video/*,.gif" hidden><button data-sbu="${esc(s.channel)}">${s.banner?'Заменить баннер…':'Загрузить баннер…'}</button>${s.banner?`<button data-sbp="${esc(s.channel)}">👁 Как будет в ролике</button><button data-sbx="${i}">Убрать баннер</button>`:''}<button class="main" data-sbs="${i}">Сохранить ТЗ</button></div>
  <div class="kst" data-sbm="${esc(s.channel)}"></div><img data-sbimg="${esc(s.channel)}" hidden style="max-width:270px;border-radius:10px;margin-top:6px" alt="Предпросмотр баннера"></details>`}
 document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('sbrief')){d.open?openBrief.add(d.dataset.ch):openBrief.delete(d.dataset.ch)}},true);
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.sbs!==undefined){const i=+b.dataset.sbs;const list=JSON.parse(JSON.stringify(S.config.streamers));const s=list[i];
   document.querySelectorAll(`[data-sf][data-i="${i}"]`).forEach(el=>{const k=el.dataset.sf;let v=el.value.trim();
-   if(k==='ad'){if(v==='')delete s.ad;else s.ad=v==='true';return}
+   if(k==='ad'||k==='bleep'){if(v==='')delete s[k];else s[k]=v==='true';return}
    if(['clip_min','clip_max','banner_width'].includes(k)){if(v==='')delete s[k];else s[k]=+v;return}
    if(v==='')delete s[k];else s[k]=v});
   await post('/api/settings',{streamers:list});const m=document.querySelector(`[data-sbm="${s.channel}"]`);if(m)m.textContent='✓ Сохранено';load()}

@@ -13,6 +13,15 @@ BRIEF_Q1NGVL = (
     "Название ролика — живое, без кликбейта и без насмешки над стримером."
 )
 
+BRIEF_ABRADIYA = (
+    "Стример AbradiyA, развлекательные стримы: смешные моменты, реакции, фейлы, эпичные и громкие моменты. "
+    "Ролик обязан начинаться с хука: в первые 3 секунды — реакция, крик, фейл или эпичный момент, без вступлений "
+    "и раскачки; начало момента ставь прямо перед этим. Момент законченный, 30–60 секунд. "
+    "Нельзя: моменты, где на экране или вслух личные данные зрителей (никнеймы в донатах, лица в чате, "
+    "зачитывание имён донатеров), сравнение с другими стримерами и платформами, чужие видео и реклама других "
+    "площадок, негатив и унижение стримера, вырванные из контекста фразы. Название — живое, без кликбейта."
+)
+
 CAMPAIGNS = [
     {
         "id": "q1ngvl",
@@ -30,6 +39,31 @@ CAMPAIGNS = [
             "banner_pos": "top",
         },
         "banner": "q1ngvl.png",
+    },
+    {
+        "id": "abradiya",
+        "streamer": {
+            "channel": "abradiya",
+            "enabled": True,
+            "caption": "twitch: abradiya",
+            "brief": BRIEF_ABRADIYA,
+            # ТЗ: «только видеоряд со стрима», без логотипов и оверлеев других платформ → без залипалки и рекламы
+            "layout": "full",
+            "ad": False,
+            "clip_min": 30,
+            "clip_max": 60,
+            "bleep": True,      # ТЗ: запикивание ненормативной лексики
+            "subtitles": True,  # ТЗ: субтитры обязательны
+            "hashtags": "#AbradiyA #стриминг #хайлайт #смешноймомент #shorts #gaming #streamer #livestream #stream",
+            "desc_extra": (
+                "Ссылка на стрим: www.twitch.tv/abradiya\n"
+                "Анонсы стримов: t.me/AbradiyA\n"
+                "YouTube: www.youtube.com/@AbradiyA\n"
+                "Инста: @abradiya_official\n"
+                "ТикТок: www.tiktok.com/@abradiya_rofls\n"
+                "Оригинал: @AbradiyA (Twitch)"
+            ),
+        },
     },
     # просто стримеры Twitch: запись эфиров и нарезка, без ТЗ и своего баннера
     {"id": "t2x2", "streamer": {"channel": "t2x2", "enabled": True, "caption": "twitch: t2x2"}},
@@ -66,7 +100,7 @@ def apply():
             store.set_override({"streamers": lst})
             with open(mark, "w") as f:
                 f.write("ok")
-            extra = " с ТЗ и баннером" if s.get("brief") else ""
+            extra = (" с ТЗ" if s.get("brief") else "") + (" и баннером" if c.get("banner") else "")
             store.log("Кампании", f"добавлен стример {s['channel']}{extra}")
         except Exception as e:  # noqa: BLE001
             store.log("Кампании", f"не удалось добавить {c['id']}: {e}")

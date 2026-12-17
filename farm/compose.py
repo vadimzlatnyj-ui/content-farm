@@ -193,7 +193,8 @@ def fill_filter(idx, w, h, src, out):
 
 def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0, title="",
             subtitles=None, ad=None, bottom_start=0.0, pings_wav=None, ping_volume=0.25,
-            family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None):
+            family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None,
+            bleeps=None):
     """Собирает шортс.
 
     layout: "split" — сверху видео, снизу залипалка (bottom_video);
@@ -321,7 +322,13 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
     # звук: звук стрима + тихие отскоки
     audio_parts = []
     if top_video and has_audio(top_video):  # у видео может не быть звука
-        audio_parts.append(f"[{i_top}:a]aresample=44100,volume=1.0[a_top]")
+        if bleeps:  # мат: звук глушится, поверх — писк
+            cond = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in bleeps)
+            audio_parts.append(f"[{i_top}:a]aresample=44100,volume='if({cond},0,1)':eval=frame[a_top]")
+            i_b = add_input(["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "sine=frequency=1000:sample_rate=44100"])
+            audio_parts.append(f"[{i_b}:a]aformat=channel_layouts=stereo,volume='if({cond},0.35,0)':eval=frame[a_bl]")
+        else:
+            audio_parts.append(f"[{i_top}:a]aresample=44100,volume=1.0[a_top]")
     if pings_wav:
         i_p = add_input(["-ss", f"{bottom_start:.3f}", "-t", f"{duration:.3f}", "-i", pings_wav])
         audio_parts.append(f"[{i_p}:a]aresample=44100,volume={ping_volume}[a_p]")
