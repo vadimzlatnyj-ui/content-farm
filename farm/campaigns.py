@@ -66,6 +66,7 @@ def apply():
             store.set_override({"streamers": lst})
             with open(mark, "w") as f:
                 f.write("ok")
-            store.log("Кампании", f"добавлен стример {s['channel']} с ТЗ и баннером")
+            extra = " с ТЗ и баннером" if s.get("brief") else ""
+            store.log("Кампании", f"добавлен стример {s['channel']}{extra}")
         except Exception as e:  # noqa: BLE001
             store.log("Кампании", f"не удалось добавить {c['id']}: {e}")
