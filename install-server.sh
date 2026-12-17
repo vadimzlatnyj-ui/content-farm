@@ -36,11 +36,11 @@ cd "$DIR"
 NEWPASS=""
 if ! grep -qs '^PANEL_PASSWORD=..' .env; then
   PASS=""
-  if [ -r /dev/tty ]; then
+  if (exec < /dev/tty) 2>/dev/null; then  # есть терминал — спрашиваем
     read -r -p "Придумай пароль панели (Enter — придумать за тебя): " PASS < /dev/tty || true
   fi
   if [ "${#PASS}" -lt 6 ]; then
-    PASS="$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 14)"
+    PASS="$(head -c 200 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-14)"
   fi
   printf 'PANEL_PASSWORD=%s\n' "$PASS" > .env
   chmod 600 .env
