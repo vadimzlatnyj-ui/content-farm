@@ -214,8 +214,10 @@ def pick_zalip(duration, cfg):
     """(видео, с какой секунды, wav отскоков или None, зациклить?) — случайная залипалка,
     по возможности не та, что была в последних роликах."""
     src = cfg["zalip"].get("source", "mix")
-    drama = zalipgen.allowed_sources(cfg) if src != "own" and cfg["zalip"].get("drama", True) else []
-    if drama and random.random() < float(cfg["zalip"].get("drama_chance", 0.5)):
+    # «Почти победа» — правило для всех нарисованных залипалок, а не доля роликов
+    srcs = zalipgen.allowed_sources(cfg) if src != "own" and cfg["zalip"].get("drama", True) else []
+    drama = [x for x in srcs if getattr(zalip.CLASSES.get(x[0]), "DRAMA", False)]
+    if drama and (src == "generated" or random.random() < len(drama) / (len(srcs) + len(own_items()))):
         return drama_zalip(duration, cfg, random.choice(drama))
     items = [] if src == "own" else zalipgen.pool_files(cfg)
     own = own_items() if src in ("mix", "own") else []

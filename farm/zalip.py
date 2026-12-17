@@ -112,8 +112,9 @@ COMMON = [
     P("timescale", "Скорость всего", "float", 1.0, 0.4, 2.0, 0.05, rand=False),
 ]
 
-# «Почти победа» — напряжение без таймера и счёта: когда шарик подлетает к выходу или к шипу,
-# время замедляется, камера приближается, слышно сердцебиение; пронесло — всё снова быстро.
+# «Почти победа» — правило для всех залипалок на весь ролик, без таймера и счёта: шарик снова и
+# снова подлетает к выходу или к шипу — время замедляется, камера приближается, слышно сердцебиение;
+# пронесло (или выход ускользнул) — короткая передышка, и всё заново.
 # Включается в ролике (zalip.drama), здесь — тонкая настройка и предпросмотр.
 DRAMA_PARAMS = [
     P("drama", "Показать «Почти победу» в предпросмотре", "bool", False, rand=False),
@@ -125,6 +126,7 @@ DRAMA_PARAMS = [
 
 class Base:
     NAME = ""
+    DRAMA = True     # «Почти победа» возможна (нет — у пресетов без шарика и выхода)
     MAXB = 64        # предел шариков, где пресет их размножает
     DESC = ""
     PARAMS = []
@@ -142,6 +144,7 @@ class Base:
         self.fx = random.Random(self.seed + 1)  # частицы — отдельно, чтобы картинка не влияла на физику
         self.C = (W / 2, H / 2)
         self.drama = False
+        self.gate = None  # «убегающий выход» у пресетов без своего выхода
         self.dur = None
         self.score = 0
         self._twin = False
@@ -350,31 +353,95 @@ class Base:
     def enable_drama(self, seconds=None, fps=30, sub=6):
         self.drama = True
         self.dur = seconds
+        self.drama_setup()
         self.d_state()
+
+    def drama_setup(self):
+        """Пресет может подготовить сцену так, чтобы опасное место точно было (лезвие, шип…)."""
 
     def d_state(self):
         self.tz, self.tpeak, self.beat = 0.0, 0.0, 0.0
         self.tpt = None
+        self.calm = 0.0
+        self.lull = 0.0  # сколько уже без напряжения — тогда «чуткость» растёт
+        self.hold = 0.0  # сколько уже в напряжении подряд — долго нельзя, нужна волна
         self.focus = list(self.C)
+        own = type(self).tension_targets is not Base.tension_targets
+        if not own and "arena" in self.p and self.gate is None:
+            self.gate = self.rng.random() * TAU  # выход, который ускользает в последний миг
+
+    def gate_geo(self):
+        R = self.p["arena"] * self.k
+        r = max([b["r"] for b in self.balls[:40]] or [8 * self.k])
+        return R, (r * 1.25 + 6 * self.k) / R
+
+    def gate_step(self, dt):
+        """Выход сам подползает к шарику, а когда тот уже летит в него — ускользает на волосок."""
+        if not self.balls:
+            return
+        C = self.C
+        R, half = self.gate_geo()
+        best = None
+        for b in self.balls[:40]:
+            dx, dy = b["x"] - C[0], b["y"] - C[1]
+            d = math.hypot(dx, dy) or 1
+            if best is None or d + b["r"] > best[0]:
+                best = (d + b["r"], math.atan2(dy, dx), b, (b["vx"] * dx + b["vy"] * dy) / d)
+        near, ba, b, vout = best
+        diff = (self.gate - ba + math.pi) % TAU - math.pi
+        need = half + b["r"] / R + 0.015
+        close = R - near
+        if vout > 0 and close < b["r"] * 3:
+            if abs(diff) < need:  # летит прямо в выход — в последний миг выход отъезжает
+                sgn = 1 if diff >= 0 else -1
+                self.gate += sgn * min(need - abs(diff), 16 * dt)
+                if close < b["r"] * 0.8:  # удар — выход точно мимо, на волосок
+                    self.gate = ba + sgn * need
+        else:  # подманивает: ползёт туда, куда шарик сейчас ударит
+            vx, vy = b["vx"], b["vy"]
+            px, py = b["x"] - C[0], b["y"] - C[1]
+            A = vx * vx + vy * vy
+            if A > 1:
+                Bq = px * vx + py * vy
+                tt = (-Bq + math.sqrt(max(0.0, Bq * Bq - A * (px * px + py * py - R * R)))) / A
+                ia = math.atan2(py + vy * tt, px + vx * tt)
+                d2 = (self.gate - ia + math.pi) % TAU - math.pi
+                self.gate -= max(-1.0, min(1.0, d2 * 2)) * 7.0 * dt
+        self.gate %= TAU
+
+    def gate_targets(self):
+        R, half = self.gate_geo()  # края щели: шарик проносится мимо них на волосок
+        return [(self.C[0] + math.cos(self.gate + s_ * half) * R, self.C[1] + math.sin(self.gate + s_ * half) * R,
+                 "exit") for s_ in (-1, 1)]
 
     def drama_step(self, dt):
         """Возвращает dt для физики: рядом с выходом или шипом время замедляется."""
-        tg = self.tension_targets() if self.balls else []
-        reach = self.p["reach"] * self.k
+        if self.gate is not None:
+            self.gate_step(dt)
+            tg = self.gate_targets()
+        else:
+            tg = self.tension_targets() if self.balls else []
+        # давно не было напряжения — «чуткость» растёт, чтобы волны шли весь ролик
+        reach = self.p["reach"] * self.k * min(4.0, 1 + max(0.0, self.lull - 1.5) * 1.0)
         best, bpt, bb = 0.0, None, None
         for x, y, kind in tg:
             for b in self.balls[:40]:
                 dx, dy = x - b["x"], y - b["y"]
-                dd = math.hypot(dx, dy) or 1
-                d = dd - b["r"]
+                vx, vy = b["vx"], b["vy"]
+                A = vx * vx + vy * vy
+                # смотрим чуть вперёд: насколько близко шарик пролетит мимо в ближайшие 0.8 с
+                tca = min(0.8, max(0.0, (dx * vx + dy * vy) / A)) if A > 1 else 0.0
+                d = math.hypot(dx - vx * tca, dy - vy * tca) - b["r"]
                 if d > reach:
                     continue
-                c = 1 - max(0.0, d) / reach
-                if (b["vx"] * dx + b["vy"] * dy) / dd < 0:  # улетает прочь — напряжение спадает
+                c = (1 - max(0.0, d) / reach) * (1 - 0.5 * tca / 0.8)
+                if tca == 0 and A > 1:  # улетает прочь — напряжение спадает
                     c *= 0.5
                 if c > best:
                     best, bpt, bb = c, (x, y, kind), b
-        rate = 7.0 if best > self.tz else 2.2
+        if self.t < self.calm:  # передышка после «пронесло» — чтобы напряжение шло волнами
+            best *= 0.15
+        rate = 9.0 if best > self.tz else 2.2
         self.tz += (best - self.tz) * min(1.0, dt * rate)
         if bpt:
             self.tpt = bpt
@@ -382,11 +449,16 @@ class Base:
             self.focus[0] += (fx - self.focus[0]) * min(1.0, dt * 6)
             self.focus[1] += (fy - self.focus[1]) * min(1.0, dt * 6)
         self.tpeak = max(self.tpeak, self.tz)
-        if self.tz < 0.15 and self.tpeak > 0.7:  # пронесло
-            if self.tpt and self.tpt[2] == "spike":
-                self.events.append((self.t, 784))
+        self.lull = 0.0 if self.tz > 0.4 else self.lull + dt
+        self.hold = self.hold + dt if self.tz > 0.4 else 0.0
+        if self.hold > 2.0:  # слишком долго на пике — отпускаем, следующая волна скоро
+            self.calm = self.t + self.rng.uniform(1.6, 2.6)
+            self.hold = 0.0
+        if self.tz < 0.25 and self.tpeak > 0.6:  # пронесло
+            self.events.append((self.t, 784 if self.tpt and self.tpt[2] == "spike" else 330))
             self.tpeak = 0.0
-        if self.tz > 0.4 and not self._twin:  # сердцебиение, чаще — чем ближе
+            self.calm = self.t + self.rng.uniform(1.2, 2.2)
+        if self.tz > 0.35 and not self._twin:  # сердцебиение, чаще — чем ближе
             self.beat -= dt
             if self.beat <= 0:
                 self.events.append((self.t, 98))
@@ -404,6 +476,24 @@ class Base:
 
     def drama_mark(self, ctx):
         """Пульсирующая метка у выхода (зелёная) или шипа (красная) — в координатах сцены."""
+        if self.gate is not None:  # убегающий выход — зелёная щель на стенке
+            R, half = self.gate_geo()
+            R += 3 * self.k
+            c = (0.3, 1, 0.55)
+            ctx.new_path()
+            ctx.arc(self.C[0], self.C[1], R, self.gate - half, self.gate + half)
+            ctx.set_source_rgb(*self.bgc)
+            ctx.set_line_width(9 * self.k)
+            ctx.stroke_preserve()
+            ctx.set_source_rgba(*c, 0.25 + 0.5 * self.tz)
+            ctx.set_line_width(14 * self.k)
+            ctx.stroke()
+            for s_ in (-1, 1):
+                a = self.gate + s_ * half
+                ctx.new_path()
+                ctx.arc(self.C[0] + math.cos(a) * R, self.C[1] + math.sin(a) * R, 5 * self.k, 0, TAU)
+                ctx.set_source_rgb(*c)
+                ctx.fill()
         if self.tz < 0.05 or not self.tpt:
             return
         x, y, kind = self.tpt
@@ -774,6 +864,9 @@ class Grow(Base):
         n = int(self.p["shape"])
         R = self.p["arena"] * self.k
         return R * (math.cos(math.pi / n) if n else 1)
+
+    def drama_setup(self):
+        self.p["blades"] = max(1, int(self.p["blades"]))
 
     def tension_targets(self):
         return [(t[2][0], t[2][1], "spike") for t in self.blades()] if int(self.p["blades"]) else []
@@ -1163,8 +1256,6 @@ class Traps(Base):
         return cols[int(b["c"]) % len(cols)]
 
     def tension_targets(self):
-        if len(self.balls) > 30:
-            return []
         return [(cx + math.cos(a0 + math.pi) * r, cy + math.sin(a0 + math.pi) * r, "exit")
                 for cx, cy, r, a0, _pv, _w in self.hook_geo()]
 
@@ -1358,8 +1449,6 @@ class Gears(Base):
         return R, rp, L, R * 0.085, pl
 
     def tension_targets(self):
-        if len(self.balls) > 25:
-            return []
         R, rp, L, rs, pl = self.geo()
         C = self.C
         out = []
@@ -1841,6 +1930,7 @@ class Plinko(Base):
 
 class Pendulum(Base):
     ID = "pendulum"
+    DRAMA = False
     NAME = "Маятниковая волна"
     DESC = "Шарики качаются по дугам с чуть разной скоростью и складываются в волны и узоры"
     PARAMS = [
@@ -1921,6 +2011,7 @@ class Pendulum(Base):
 
 class PaintWar(Base):
     ID = "paintwar"
+    DRAMA = False
     NAME = "Битва красок"
     DESC = "Шарики-команды отбивают клетки и перекрашивают поле в свой цвет — кто захватит больше"
     PARAMS = [
@@ -2248,6 +2339,7 @@ class Bubbles(Base):
 
 class Spiro(Base):
     ID = "spiro"
+    DRAMA = False
     NAME = "Спирограф"
     DESC = "Вращающиеся рычаги рисуют светящийся узор, который никогда не повторяется"
     PARAMS = [
@@ -2428,7 +2520,7 @@ class Shapes(Traps):
         return ax + ex * u, ay + ey * u
 
     def tension_targets(self):
-        if len(self.balls) > 30 or self.spill is not None:
+        if self.spill is not None:
             return []
         out = []
         for q in self.world()[:4]:
@@ -2652,7 +2744,7 @@ class ThousandRings(Base):
         return self.base + self.off[min(j, len(self.off) - 1)] + j * 0.004
 
     def tension_targets(self):
-        if self.done or self.left > max(8, self.total * 0.02):
+        if self.done:
             return []
         R = self.p["arena"] * self.k
         a = self.gap_at(self.total - self.left)
@@ -2943,10 +3035,11 @@ class WallEater(Base):
         return out
 
     def tension_targets(self):
-        left = self.total - self.eaten
-        if not self.cells or left > max(15, self.total * 0.04):
+        if not self.cells or not self.balls:
             return []
-        (gx, gy) = next(iter(self.cells))
+        b = self.balls[0]
+        gx, gy = min(self.cells, key=lambda c: (self.C[0] + (c[0] + 0.5) * self.cs - b["x"]) ** 2 +
+                     (self.C[1] + (c[1] + 0.5) * self.cs - b["y"]) ** 2)
         return [(self.C[0] + (gx + 0.5) * self.cs, self.C[1] + (gy + 0.5) * self.cs, "exit")]
 
     def update(self, dt):
