@@ -306,6 +306,18 @@ def _merge(job_meta, got):
     return {**got, **{k: v for k, v in (job_meta or {}).items() if v}}
 
 
+# если YouTube отвечает 403 — пробуем скачать «другим клиентом» (как с телевизора, с телефона…)
+YT_CLIENTS = [None, ["tv", "web_safari"], ["mweb"], ["web_embedded", "tv_simply"], ["android_vr"]]
+RETRY_MIN = 20     # через сколько минут повторить задание, если скачать не вышло
+RETRY_TIMES = 3
+
+
+def blocked_error(e):
+    t = str(e).lower()
+    return any(x in t for x in ("403", "forbidden", "429", "too many requests", "sign in to confirm",
+                                 "unable to download video data", "timed out", "connection reset"))
+
+
 def download(job, cfg):
     """Скачивает видео (или плейлист — для сериала) через yt-dlp. Возвращает [(путь, название, номер)]."""
     try:
@@ -332,11 +344,27 @@ def download(job, cfg):
         "quiet": True, "no_warnings": True, "noprogress": True,
         "progress_hooks": [hook],
         "windowsfilenames": True,
+        "retries": 10, "fragment_retries": 10,
+        "http_chunk_size": 10 * 1024 * 1024,  # кусками — YouTube реже отвечает 403 на длинную закачку
     }
     if store.FFMPEG:
         opts["ffmpeg_location"] = store.FFMPEG
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(job["url"], download=True)
+    info = None
+    for n, clients in enumerate(YT_CLIENTS):
+        o = dict(opts)
+        if clients:
+            o["extractor_args"] = {"youtube": {"player_client": clients}}
+        try:
+            with yt_dlp.YoutubeDL(o) as ydl:
+                info = ydl.extract_info(job["url"], download=True)
+            break
+        except store.Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if not blocked_error(e) or n == len(YT_CLIENTS) - 1:
+                raise
+            store.log("Задания", f"YouTube не отдал видео ({str(e)[:80]}) — пробую по-другому ({n + 2} из {len(YT_CLIENTS)})")
+            time.sleep(3)
     entries = info.get("entries") if info.get("_type") == "playlist" or "entries" in info else None
     items = [e for e in (entries or [info]) if e]
     out = []
@@ -409,8 +437,17 @@ def run_job(job, cfg):
         store.update_job(jid, status="cancelled", stage="отменено", cancel=False)
         store.log("Задания", f"отменено: «{job.get('name') or job.get('url')}» {job.get('episode') or ''}".rstrip())
     except Exception as e:  # noqa: BLE001
-        store.update_job(jid, status="error", stage="ошибка", error=str(e)[:300])
-        store.log("Задания", f"ошибка «{job.get('name') or job.get('url')}»: {str(e)[:200]}")
+        tries = int(job.get("tries") or 0)
+        if job.get("url") and not job.get("path") and blocked_error(e) and tries < RETRY_TIMES:
+            # временная блокировка скачивания — задание само повторится позже, остальные идут дальше
+            store.update_job(jid, status="queued", tries=tries + 1, retry_at=time.time() + RETRY_MIN * 60,
+                             stage=f"не скачалось — повтор в {time.strftime('%H:%M', time.localtime(time.time() + RETRY_MIN * 60))}",
+                             error=str(e)[:300])
+            store.log("Задания", f"не скачалось «{job.get('name') or job.get('url')}» {job.get('episode') or ''}: "
+                                 f"повторю через {RETRY_MIN} мин (попытка {tries + 1} из {RETRY_TIMES})")
+        else:
+            store.update_job(jid, status="error", stage="ошибка", error=str(e)[:300])
+            store.log("Задания", f"ошибка «{job.get('name') or job.get('url')}»: {str(e)[:200]}")
     pipeline.status["current"] = ""
 
 
@@ -428,7 +465,9 @@ def run_next(cfg):
         for j in store.state()["jobs"]:  # отменили, пока программа была закрыта
             if j.get("cancel") and j["status"] in ("queued", "working"):
                 j.update(status="cancelled", stage="отменено", cancel=False)
-        queue = [j for j in store.state()["jobs"] if j["status"] in ("queued", "working") and j["id"] not in _resolving]
+        now = time.time()
+        queue = [j for j in store.state()["jobs"] if j["status"] in ("queued", "working") and j["id"] not in _resolving
+                 and float(j.get("retry_at") or 0) <= now]
     if not queue:
         return False
     job = queue[0]

@@ -697,7 +697,7 @@ def api_job(jid: str, action: str):
     if not j:
         raise HTTPException(404)
     if action == "retry":
-        store.update_job(jid, status="queued", stage="в очереди", progress=0, error="", cancel=False)
+        store.update_job(jid, status="queued", stage="в очереди", progress=0, error="", cancel=False, retry_at=0, tries=0)
     elif action == "cancel":  # из очереди — убираем, в работе — останавливаем
         _cancel(j)
     elif action == "cancel_playlist":  # все серии/видео этого плейлиста, которые ещё не готовы
