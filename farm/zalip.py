@@ -2748,6 +2748,151 @@ class ThousandRings(Base):
         return ""
 
 
+class ThousandGlow(ThousandRings):
+    ID = "thousandglow"
+    NAME = "Тысяча колец: сияние"
+    DESC = ("Как «Тысяча колец», но кольца одного цвета на весь экран, цвет плавно переливается; "
+            "пробил кольца — край круга вспыхивает сиянием и внутрь летят искры, у шарика хвост-комета")
+    PARAMS = [
+        P("rings", "Колец (0 — подобрать под длину ролика)", "int", 0, 0, 5000, 10, rand=False),
+        P("arena", "Размер круга с шариком", "int", 112, 70, 150, 5),
+        P("step", "Расстояние между кольцами", "float", 2.4, 1.6, 6, 0.2),
+        P("gap", "Ширина прохода, °", "int", 80, 30, 140, 5),
+        P("rot", "Вращение колец, °/с", "int", 60, 10, 240, 5),
+        P("jag", "Рваный край прохода", "float", 0.75, 0, 1, 0.05),
+        P("ball", "Размер шарика", "float", 6, 3, 12, 0.5),
+        P("speed", "Скорость шарика", "int", 650, 250, 1400, 10),
+        P("hue", "Смена цвета, оборотов за ролик", "float", 1.0, 0, 4, 0.1),
+    ]
+
+    def reset(self):
+        super().reset()
+        self.prev_left = self.left
+        self.halo = 0.0
+        self.halo_c = (1, 1, 1)
+        self.dust = []
+        self.comet = []
+        self.h0 = self.rng.random()
+
+    def tint(self, shift=0.0):
+        """Общий цвет колец: плавно переливается по кругу цветов за время ролика."""
+        if self.p.get("palette") == "chroma":
+            return self.col(0.5)
+        span = (self.dur or 40)
+        h = (self.h0 + self.p["hue"] * (self.t - self.t0) / span + shift) % 1.0
+        return hsl(h * 360, 55, 52)
+
+    def update(self, dt):
+        super().update(dt)
+        C, k = self.C, self.k
+        R = self.p["arena"] * k
+        hit = self.prev_left - self.left
+        self.prev_left = self.left
+        self.halo = max(0.0, self.halo - dt * 1.1)
+        if hit > 0 and not self._twin:  # сияние по краю и искры внутрь
+            self.halo = min(1.0, self.halo + 0.5 + hit * 0.04)
+            self.halo_c = self.tint(0.05)
+            for _ in range(min(220, 20 + hit * 6)):
+                a = self.fx.random() * TAU
+                r = R * (0.92 + self.fx.random() * 0.1)
+                v = (20 + self.fx.random() * 90) * k
+                self.dust.append([C[0] + math.cos(a) * r, C[1] + math.sin(a) * r,
+                                  -math.cos(a) * v, -math.sin(a) * v, 0.6 + self.fx.random() * 0.9])
+        for d in self.dust:
+            d[0] += d[2] * dt
+            d[1] += d[3] * dt
+            d[4] -= dt
+        self.dust = [d for d in self.dust if d[4] > 0][-2500:]
+        for b in self.balls[:1]:
+            self.comet.append((b["x"], b["y"]))
+            del self.comet[:-14]
+
+    def paint(self, ctx):
+        p, k, C = self.p, self.k, self.C
+        R = p["arena"] * k
+        step = p["step"] * k
+        far = math.hypot(self.W, self.H) / 2 + step
+        j0 = self.total - self.left
+        half = math.radians(p["gap"]) / 2
+        base = self.tint()
+        dark = tuple(c * 0.5 for c in base)
+        grad = cairo.LinearGradient(0, 0, self.W, self.H)  # по диагонали — два соседних оттенка
+        grad.add_color_stop_rgb(0, *base)
+        grad.add_color_stop_rgb(1, *self.tint(0.12))
+        ctx.set_source_rgb(*dark)  # фон под кольцами — тёмный тон того же цвета (тонкие линии мерцают)
+        ctx.new_path()
+        ctx.rectangle(0, 0, self.W, self.H)
+        ctx.fill()
+        ctx.set_line_width(step * 0.55)
+        ctx.set_line_cap(cairo.LINE_CAP_BUTT)
+        # там, где колец уже нет, — пустота: рисуем проход (рваный клин) фоном
+        i = 0
+        while True:
+            r = R + step * (i + 1 + self.shift)
+            if r > far:
+                break
+            j = j0 + i
+            ctx.new_path()
+            if j >= self.total:  # колец больше нет — дальше пусто
+                ctx.arc(C[0], C[1], r, 0, TAU)
+                ctx.set_source_rgb(*self.bgc)
+                ctx.set_line_width(step * 1.05)
+                ctx.stroke()
+                ctx.set_line_width(step * 0.55)
+                i += 1
+                continue
+            g = self.gap_at(j)
+            ctx.arc(C[0], C[1], r, g + half, g - half + TAU)
+            ctx.set_source(grad)
+            ctx.stroke()
+            ctx.new_path()  # проход — пустота (фон)
+            ctx.arc(C[0], C[1], r, g - half, g + half)
+            ctx.set_source_rgb(*self.bgc)
+            ctx.set_line_width(step * 1.05)
+            ctx.stroke()
+            ctx.set_line_width(step * 0.55)
+            i += 1
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        ctx.new_path()
+        ctx.arc(C[0], C[1], R + step * 0.3, 0, TAU)
+        ctx.set_source_rgb(*self.bgc)
+        ctx.fill()
+        if self.halo > 0.01:  # сияние по краю круга
+            hc = (1, 1, 1) if p.get("palette") == "chroma" else tuple(min(1, c * 1.6 + 0.25) for c in self.halo_c)
+            for w, a in ((22, 0.18), (12, 0.35), (5, 0.9)):
+                ctx.new_path()
+                ctx.arc(C[0], C[1], R, 0, TAU)
+                ctx.set_source_rgba(*hc, a * self.halo)
+                ctx.set_line_width(w * k)
+                ctx.stroke()
+        for x, y, _vx, _vy, life in self.dust:  # искры
+            ctx.rectangle(x - 1.3 * k, y - 1.3 * k, 2.6 * k, 2.6 * k)
+            ctx.set_source_rgba(0.95, 0.95, 1, min(1.0, life))
+            ctx.fill()
+        if not self.done:
+            sz = (44 if self.left < 1000 else 38) * k
+            fonts.draw(ctx, str(self.left), C[0], C[1] + sz * 0.36, sz)
+
+    def draw_balls(self, ctx, balls=None):
+        k = self.k
+        L = len(self.comet)
+        for i, (x, y) in enumerate(self.comet):  # хвост-комета
+            a = (i + 1) / max(1, L)
+            ctx.new_path()
+            ctx.arc(x, y, self.p["ball"] * k * (0.3 + 0.7 * a), 0, TAU)
+            ctx.set_source_rgba(1, 0.35, 0.6, 0.35 * a)
+            ctx.fill()
+        for b in (self.balls + self.flyers if balls is None else balls):
+            ctx.new_path()
+            ctx.arc(b["x"], b["y"], b["r"] * 1.8, 0, TAU)
+            ctx.set_source_rgba(1, 0.4, 0.65, 0.35)
+            ctx.fill()
+            ctx.new_path()
+            ctx.arc(b["x"], b["y"], b["r"], 0, TAU)
+            ctx.set_source_rgb(1, 0.85, 0.9)
+            ctx.fill()
+
+
 class WallEater(Base):
     ID = "eater"
     NAME = "Пожиратели стены"
@@ -2923,7 +3068,7 @@ class WallEater(Base):
 
 
 CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Gears, Shapes, ThousandRings,
-                              WallEater, Spikes, Plinko, Pendulum, PaintWar, Strings, Bubbles, Spiro)}
+                              ThousandGlow, WallEater, Spikes, Plinko, Pendulum, PaintWar, Strings, Bubbles, Spiro)}
 PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}
 PRESETS = {k: {d["id"]: d["default"] for d in c.PARAMS} for k, c in CLASSES.items()}  # совместимость
 

@@ -31,6 +31,9 @@ CAMPAIGNS = [
         },
         "banner": "q1ngvl.png",
     },
+    # просто стримеры Twitch: запись эфиров и нарезка, без ТЗ и своего баннера
+    {"id": "t2x2", "streamer": {"channel": "t2x2", "enabled": True, "caption": "twitch: t2x2"}},
+    {"id": "stintik", "streamer": {"channel": "stintik", "enabled": True, "caption": "twitch: stintik"}},
 ]
 
 
