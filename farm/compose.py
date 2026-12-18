@@ -346,6 +346,21 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
            "-map", f"[{cur}]", *amap, "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast",
            "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-r", "30", out_path]
     r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 and _mem_err(r.stderr):  # не хватило памяти — ещё раз, экономно
+        import time
+        time.sleep(10)
+        i = cmd.index("-c:v")
+        cmd2 = cmd[:i] + ["-threads", "2", "-filter_threads", "1", "-x264-params", "rc-lookahead=10:threads=2"] + cmd[i:]
+        r = subprocess.run(cmd2, capture_output=True, text=True)
     if r.returncode != 0:
+        if _mem_err(r.stderr):
+            from .store import LowMemory
+            raise LowMemory("ffmpeg: " + r.stderr[-300:])
         raise RuntimeError("ffmpeg: " + r.stderr[-2000:])
     return out_path
+
+
+def _mem_err(text):
+    from .store import MEM_WORDS
+    t = (text or "").lower()
+    return any(w in t for w in MEM_WORDS)

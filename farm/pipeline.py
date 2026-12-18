@@ -437,6 +437,10 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
             subs = bleep.mask_subs(subs) if subs else subs
         try:
             make_short(out, path, mo["start"], d, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl)
+        except store.LowMemory:
+            if os.path.exists(out):
+                os.remove(out)
+            raise  # весь файл повторим после паузы — не делаем 0 роликов
         except Exception as e:  # noqa: BLE001
             store.log("Монтаж", f"ошибка сборки: {e}")
             if os.path.exists(out):
@@ -493,6 +497,9 @@ def montage_loop():
         status["montage"] = "монтирует"
         try:
             process_chunk(p, ch, cfg)
+        except store.LowMemory as e:
+            store.low_memory_pause(e)  # кусок не отмечаем — нарежется после «Продолжить»
+            continue
         except Exception as e:  # noqa: BLE001
             store.log("Монтаж", f"не получилось обработать {os.path.basename(p)}: {e}")
         with store._lock:

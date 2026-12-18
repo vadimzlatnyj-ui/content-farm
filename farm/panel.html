@@ -111,7 +111,8 @@ dialog::backdrop{background:#0009}
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1 style="margin:0">Контент-ферма</h1>
     <button id="pauseBtn" class="main" style="font-size:16px;padding:8px 16px">⏸ Пауза</button></div>
   <div id="pauseBar" class="card" hidden style="margin:8px 0 14px;border-color:#ffb347"><b>⏸ Ферма на паузе.</b>
-    <span class="hint">Скачивание и нарезка остановлены на месте и продолжатся с того же места. Запись идущих эфиров не останавливается, чтобы не потерять стрим.</span></div>
+    <span class="hint">Скачивание и нарезка остановлены на месте и продолжатся с того же места. Запись идущих эфиров не останавливается, чтобы не потерять стрим.</span>
+    <div id="pauseWhy" style="margin-top:6px;color:#ffb347"></div></div>
   <div id="aiQ" class="card" hidden style="margin:8px 0 14px;border-color:#ffb347"><b>⚠ <span id="aiQT"></span>. Продолжить по звуку?</b>
     <p class="hint" style="margin:4px 0" id="aiQR"></p>
     <p class="hint" style="margin:4px 0">Нарезка ждёт ответа. «По звуку» — моменты выберутся по громкости и разговорам, без названий от нейросети.
@@ -423,7 +424,7 @@ function renderClips(){
   <div class="act"><a class="btn" href="/${esc(x.file)}" download>⬇ Скачать</a><button data-a="publish" data-id="${esc(x.id)}">Опубликовать сейчас</button><button data-a="queue" data-id="${esc(x.id)}">В очередь</button><button data-a="hold" data-id="${esc(x.id)}">Отложить</button><button data-a="delete" data-id="${esc(x.id)}">Удалить</button></div>
  </div></div>`).join(''):'<div class="empty">Роликов пока нет. Они появятся, когда стример выйдет в эфир или когда нарежется добавленное видео.</div>';
 }
-function showPause(){const p=!!(S&&S.paused);$('pauseBar').hidden=!p;$('pauseBtn').textContent=p?'▶ Продолжить':'⏸ Пауза'}
+function showPause(){const p=!!(S&&S.paused);$('pauseBar').hidden=!p;$('pauseWhy').textContent=S&&S.pause_reason?'⚠ Почему: '+S.pause_reason+'.':'';$('pauseBtn').textContent=p?'▶ Продолжить':'⏸ Пауза'}
 $('pauseBtn').onclick=async()=>{const p=!(S&&S.paused);$('pauseBtn').disabled=true;try{await post('/api/pause',{paused:p});await load()}finally{$('pauseBtn').disabled=false}};
 async function load(){try{S=await (await fetch('/api/status')).json();render();showQ();showPause()}catch(e){$('sub').textContent='Нет связи с фермой — запущена ли программа ContentFarm?'}}
 document.addEventListener('change',async e=>{const t=e.target;

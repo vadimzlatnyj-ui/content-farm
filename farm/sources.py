@@ -436,6 +436,9 @@ def run_job(job, cfg):
                                   layout=job.get("layout"), ad=job.get("ad"), meta=job.get("meta"))
         store.update_job(jid, status="done", stage="готово", progress=100, clips=n,
                          finished=time.strftime("%Y-%m-%d %H:%M"))
+    except store.LowMemory as e:
+        store.update_job(jid, status="queued", stage="ждёт память — нажми «Продолжить»", progress=0)
+        store.low_memory_pause(e)
     except store.Cancelled:
         store.update_job(jid, status="cancelled", stage="отменено", cancel=False)
         store.log("Задания", f"отменено: «{job.get('name') or job.get('url')}» {job.get('episode') or ''}".rstrip())

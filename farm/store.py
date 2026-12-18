@@ -243,6 +243,55 @@ def get_clip(cid):
         return next((c for c in _load()["clips"] if c["id"] == cid), None)
 
 
+# ---------- нехватка оперативной памяти ----------
+class LowMemory(Exception):
+    """Компьютеру не хватило оперативной памяти — задание не теряем, ферма встаёт на паузу."""
+
+
+MEM_WORDS = ("malloc", "bad allocation", "out of memory", "memoryerror", "cannot allocate", "not enough memory",
+             "errno 12", "std::bad_alloc", "unable to allocate", "insufficient memory")
+
+
+def is_mem_error(e):
+    t = (str(e) + " " + type(e).__name__).lower()
+    return isinstance(e, MemoryError) or any(w in t for w in MEM_WORDS)
+
+
+def mem_free_gb():
+    """Свободная оперативная память, ГБ (None — не знаем)."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                            ("avail", ctypes.c_ulonglong), ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong),
+                            ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+            m = MS()
+            m.l = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return round(m.avail / 2 ** 30, 1)
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return round(int(line.split()[1]) / 2 ** 20, 1)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def low_memory_pause(e):
+    free = mem_free_gb()
+    why = ("не хватило оперативной памяти" + (f" (свободно {free} ГБ)" if free is not None else "") +
+           ". Закрой лишние программы или выгрузи модель в LM Studio (Eject), затем нажми «▶ Продолжить»")
+    with _lock:
+        _load()["pause_reason"] = why
+        save()
+    if not paused():
+        set_paused(True)
+    log("Ферма", why[0].upper() + why[1:] + f" — ({str(e)[:80]})")
+
+
 # ---------- пауза всей фермы ----------
 def paused():
     with _lock:
@@ -252,6 +301,8 @@ def paused():
 def set_paused(v):
     with _lock:
         _load()["paused"] = bool(v)
+        if not v:
+            _load()["pause_reason"] = ""
         save()
     log("Ферма", "пауза — скачивание и нарезка остановлены" if v else "продолжаю работу")
 

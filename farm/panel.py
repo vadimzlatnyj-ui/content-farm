@@ -209,6 +209,8 @@ def api_status():
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
                    "resume_after_reboot": cfg.get("resume_after_reboot", True)},
         "paused": bool(st.get("paused")),
+        "pause_reason": st.get("pause_reason") or "",
+        "mem_free_gb": store.mem_free_gb(),
         "jobs": st["jobs"][-150:][::-1],
         "inbox": store.INBOX,
         "ffmpeg": bool(store.FFMPEG),

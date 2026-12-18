@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import wave
 
 import numpy as np
@@ -63,6 +64,14 @@ def transcribe(wav_path, cfg, progress=None, total=None):
             last = str(e)
             _whisper = None
             low = last.lower()
+            if store.is_mem_error(e):  # не хватило памяти — освобождаем и пробуем ещё раз, потом пауза
+                import gc
+                gc.collect()
+                if attempt == 0:
+                    store.log("Монтаж", "не хватило памяти для распознавания речи — освобождаю и пробую ещё раз")
+                    time.sleep(15)
+                    continue
+                raise store.LowMemory(last)
             if attempt == 0 and any(k in low for k in ("cuda", "cublas", "cudnn", "dll", "gpu", "device")):
                 store.log("Монтаж", f"видеокарта для распознавания речи не подошла ({last[:80]}) — пробую на процессоре. "
                                     "Для NVIDIA: «Как нарезать» → «Скачать библиотеки NVIDIA»")
