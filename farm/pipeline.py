@@ -407,6 +407,9 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
               "episode": episode}
 
     def progress(stage, frac):
+        if store.paused():
+            status["current"] = f"{fname}: на паузе"
+            store.wait_if_paused(job_id)
         status["current"] = f"{fname}: {stage} {int(frac * 100)}%"
         if job_id:
             store.update_job(job_id, stage=stage, progress=round(frac * 100))
@@ -464,6 +467,10 @@ def montage_loop():
     ensure_pool()
     while True:
         cfg = store.config()
+        if store.paused():
+            status["montage"] = "на паузе"
+            time.sleep(2)
+            continue
         if not cfg["montage"].get("enabled", True):
             status["montage"] = "выключено"
             time.sleep(10)

@@ -243,6 +243,27 @@ def get_clip(cid):
         return next((c for c in _load()["clips"] if c["id"] == cid), None)
 
 
+# ---------- пауза всей фермы ----------
+def paused():
+    with _lock:
+        return bool(_load().get("paused"))
+
+
+def set_paused(v):
+    with _lock:
+        _load()["paused"] = bool(v)
+        save()
+    log("Ферма", "пауза — скачивание и нарезка остановлены" if v else "продолжаю работу")
+
+
+def wait_if_paused(job_id=None):
+    """Ждёт, пока сняли паузу. Отмена задания во время паузы — тоже срабатывает."""
+    while paused():
+        if job_id and (get_job(job_id) or {}).get("cancel"):
+            raise Cancelled()
+        time.sleep(1)
+
+
 # ---------- задания: видео и сериалы ----------
 class Cancelled(BaseException):
     """Задание отменили из панели. BaseException — чтобы не перехватывалось обычными except Exception."""

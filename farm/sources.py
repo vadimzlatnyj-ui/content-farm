@@ -331,6 +331,9 @@ def download(job, cfg):
     def hook(d):
         if (store.get_job(job["id"]) or {}).get("cancel"):
             raise store.Cancelled()
+        if store.paused():
+            store.update_job(job["id"], stage="на паузе")
+            store.wait_if_paused(job["id"])
         if d.get("status") == "downloading":
             tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             if tot:

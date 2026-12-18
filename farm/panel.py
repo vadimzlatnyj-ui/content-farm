@@ -208,6 +208,7 @@ def api_status():
                                               "sources", "describe")},
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
                    "resume_after_reboot": cfg.get("resume_after_reboot", True)},
+        "paused": bool(st.get("paused")),
         "jobs": st["jobs"][-150:][::-1],
         "inbox": store.INBOX,
         "ffmpeg": bool(store.FFMPEG),
@@ -263,6 +264,12 @@ def api_gpu_action(action: str):
     else:
         raise HTTPException(404)
     return gpu.info()
+
+
+@app.post("/api/pause")
+def api_pause(data: dict = Body(...)):
+    store.set_paused(bool(data.get("paused")))
+    return {"paused": store.paused()}
 
 
 @app.post("/api/question")
