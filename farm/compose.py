@@ -194,7 +194,7 @@ def fill_filter(idx, w, h, src, out):
 def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0, title="",
             subtitles=None, ad=None, bottom_start=0.0, pings_wav=None, ping_volume=0.25,
             family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None,
-            bleeps=None):
+            bleeps=None, top_fit="crop"):
     """Собирает шортс.
 
     layout: "split" — сверху видео, снизу залипалка (bottom_video);
@@ -230,7 +230,16 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
         filters.append("[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p[v0]")
     elif top_video:
         i_top = add_input(["-ss", f"{top_start:.3f}", "-t", f"{duration:.3f}", "-i", top_video])
-        filters.append(f"[{i_top}:v]scale={W}:{HALF}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{HALF},setsar=1,fps=30[top]")
+        if top_fit == "whole":  # кадр целиком, ничего не обрезаем (лицо стримера в углу не пропадёт)
+            filters.append(f"[{i_top}:v]setsar=1,split=2[tba][tfa]")
+            filters.append(f"[tba]scale={W // 4}:{HALF // 4}:force_original_aspect_ratio=increase,"
+                           f"crop={W // 4}:{HALF // 4},boxblur=8:2,eq=brightness=-0.12:saturation=1.2,"
+                           f"scale={W}:{HALF}[tbg]")
+            filters.append(f"[tfa]scale={W}:{HALF}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[tfg]")
+            filters.append("[tbg][tfg]overlay=(W-w)/2:(H-h)/2,fps=30[top]")
+        else:
+            filters.append(f"[{i_top}:v]scale={W}:{HALF}:force_original_aspect_ratio=increase:flags=lanczos,"
+                           f"crop={W}:{HALF},setsar=1,fps=30[top]")
     else:
         ph = os.path.join(tmp, "top.png")
         placeholder_png(ph, family)

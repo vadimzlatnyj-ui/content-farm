@@ -260,7 +260,7 @@ def ad_settings(cfg, force=False):
 
 
 def make_short(out, top_video, start, duration, title, subs, cfg, layout="split", ad=None, zalip_src=None,
-               bleeps=None):
+               bleeps=None, kind=None):
     """ad: True/False — реклама в этом ролике; None — как в настройках.
     Реклама ставится по регламенту (ads.plan): баннер, мидролл со стоп-кадром или свой интервал."""
     from . import ads
@@ -275,6 +275,11 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
         ad_c = {**ad_cfg, "_from": pl["banner"]["from"], "_to": pl["banner"]["to"]}
     mid = pl["midroll"]
     target = out[:-4] + ".base.mp4" if mid else out
+    fit = "crop"
+    if kind == "stream" and cfg["montage"].get("stream_fit", "whole") == "whole":
+        fit = "whole"  # стрим: кадр целиком — лицо стримера (вебка в углу) не обрезается
+        if layout == "crop":
+            layout = "full"
     if layout in ("full", "crop"):
         compose.compose(target, None, top_video, top_start=start, duration=duration, title=title,
                         subtitles=subs, ad=ad_c, family=cfg.get("font", "Montserrat"), layout=layout, bleeps=bleeps)
@@ -284,7 +289,7 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
         compose.compose(target, zv, top_video, top_start=start, duration=duration, title=title,
                         subtitles=subs, ad=ad_c, bottom_start=zs, bottom_loop=loop,
                         pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Montserrat"),
-                        bottom_fill=pick_fill(zv, cfg), bleeps=bleeps)
+                        bottom_fill=pick_fill(zv, cfg), bleeps=bleeps, top_fit=fit)
     if mid:
         try:
             ads.insert_midroll(target, out, mid["at"], mid["file"], ad_cfg, layout_full=layout in ("full", "crop"))
@@ -460,7 +465,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         subs = subs if want_subs else None
         try:
             try:
-                make_short(out, src, s0, total, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl or None)
+                make_short(out, src, s0, total, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl or None,
+                           kind=kind)
             finally:
                 if tmp_hook and os.path.exists(tmp_hook):
                     os.remove(tmp_hook)
