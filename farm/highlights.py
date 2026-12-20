@@ -252,14 +252,17 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         "программа сама разделит её на 2 части в месте, где зрителю захочется узнать продолжение. "
         "Не бери заставку и вступительную песню, титры, «ранее в сериале», анонс следующей серии, рекламу, "
         "приветствия и просьбы подписаться. "
+        "Начинай момент сразу с действия, без раскачки и вступлений. "
+        "Для каждого укажи hook — секунду (из этих же таймкодов) самого цепляющего мига внутри момента: крик, "
+        "реакция, фейл, панчлайн, неожиданный поворот; его покажем первым, в первые 2 секунды ролика. "
         "Если ничего по-настоящему интересного нет — верни меньше или пустой массив. "
         "Для каждого придумай короткое название в живом разговорном стиле, 2–6 слов, без кавычек и хэштегов, "
         "как пишут зрители (пример: «Ограбление в лесу», «Не орите на меня»). "
         "Ещё для каждого: about — описание ролика в 1–2 живых предложениях: что именно происходит в этот момент "
         "(кто что делает или говорит, в чём прикол или драма), интригующе, без спойлера концовки, без хэштегов "
         "и без слов «момент из видео»; и tags — 3–5 хэштегов по теме момента, одним словом каждый, без решётки.\n"
-        'Ответь только JSON-массивом: [{"start": секунды, "end": секунды, "title": "...", "about": "...", '
-        '"tags": ["...", "..."]}]\n\n' + text
+        'Ответь только JSON-массивом: [{"start": секунды, "end": секунды, "hook": секунды, "title": "...", '
+        '"about": "...", "tags": ["...", "..."]}]\n\n' + text
     )
     out_text = ai.ask(provider, prompt, cfg, max_tokens=2000 if provider in ("claude", "gemini") else 6000)
     items = parse_moments_json(out_text)
@@ -283,7 +286,9 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         tags = it.get("tags") or []
         if isinstance(tags, str):
             tags = tags.replace(",", " ").split()
-        out.append({"start": s, "end": e, "title": str(it.get("title", "")).strip()[:80],
+        hk = _sec(_first(it, "hook", "хук", "крючок", "peak"))
+        out.append({"start": s, "end": e, "hook": hk if hk is not None and s < hk < e else None,
+                    "title": str(it.get("title", "")).strip()[:80],
                     "about": str(it.get("about", "")).strip()[:300],
                     "tags": [str(t).strip().lstrip("#")[:30] for t in tags if str(t).strip()][:6]})
     return out
@@ -581,6 +586,38 @@ def _dialogue_moment(mo, transcript, lmin, lmax):
     return {**mo, "start": max(0.0, blocks[a][0] - 0.3), "end": blocks[b][1] + 0.5}
 
 
+def add_teaser(mo, db, words, sec=2.0):
+    """Хук: самый цепляющий миг момента (от нейросети или по всплеску громкости) показываем первым,
+    2 секунды, затем вспышка — и момент с начала. Если начало и так самое яркое — тизер не нужен."""
+    s, e = mo["start"], mo["end"]
+    if e - s < 12 or sec <= 0:
+        return
+    base = np.convolve(db, np.ones(30) / 30, mode="same")
+    score = np.clip(db - base, 0, None) + 0.15 * np.clip(db - np.median(db), 0, None)
+    lo, hi = int(s + 3), int(e - 1)
+    if hi <= lo:
+        return
+    h = mo.get("hook")
+    if h is None or not (s + 3 <= h <= e - 0.5):
+        seg = score[lo:hi]
+        if not len(seg):
+            return
+        h = lo + int(np.argmax(seg)) + 0.5
+    head = float(np.max(score[int(s):int(s) + 3])) if int(s) + 3 <= len(score) else 0.0
+    peak = float(np.max(score[max(0, int(h) - 1):int(h) + 2]))
+    if mo.get("hook") is None and (peak < 3 or head >= 0.85 * peak):
+        return  # начало и так цепляет (или ярких всплесков нет)
+    t0, t1 = h - sec * 0.6, h + sec * 0.4
+    for ws, we, _w in words or []:  # не режем слова пополам
+        if ws < t0 < we:
+            t0 = ws
+        if ws < t1 < we:
+            t1 = we
+    t0, t1 = max(s + 2.5, t0), min(e, t1)
+    if t1 - t0 >= 1.0:
+        mo["teaser"] = [round(t0, 2), round(min(t1, t0 + sec + 1.0), 2)]
+
+
 def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_total=0, episode="",
                  progress=None, source_url=""):
     """Возвращает (moments, transcript, duration).
@@ -705,6 +742,9 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
             continue  # пересекается с предыдущим роликом
         shaped += group
     moments = shaped
+    if m.get("hook", True):
+        for mo in moments:
+            add_teaser(mo, db, words, float(m.get("hook_sec", 2.0) or 2.0))
     try:
         os.remove(wav)
         os.rmdir(tmp)

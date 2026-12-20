@@ -360,6 +360,35 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
     return out_path
 
 
+def precut_teaser(src, out, teaser, start, duration, ffmpeg="ffmpeg", flash=0.14):
+    """Склеивает «хук» (кусок teaser=[t0, t1]) + вспышку + момент с начала в один временный файл.
+    Возвращает длину хука в секундах."""
+    t0, t1 = teaser
+    tl = max(0.5, t1 - t0)
+    aud = has_audio(src)
+    norm = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,format=yuv420p"
+    f = [f"[0:v]{norm},fade=t=out:st={max(0.0, tl - flash):.3f}:d={flash:.3f}:color=white[v0]",
+         f"[1:v]{norm},fade=t=in:st=0:d={flash + 0.06:.3f}:color=white[v1]"]
+    if aud:
+        f += [f"[0:a]aresample=44100,afade=t=out:st={max(0.0, tl - 0.08):.3f}:d=0.08[a0]",
+              "[1:a]aresample=44100,afade=t=in:st=0:d=0.05[a1]",
+              "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"]
+        amap = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        f += ["[v0][v1]concat=n=2:v=1:a=0[v]"]
+        amap = []
+    cmd = [ffmpeg, "-y", "-v", "error", "-ss", f"{t0:.3f}", "-t", f"{tl:.3f}", "-i", src,
+           "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", src, "-filter_complex", ";".join(f),
+           "-map", "[v]", *amap, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        if _mem_err(r.stderr):
+            from .store import LowMemory
+            raise LowMemory("ffmpeg: " + r.stderr[-300:])
+        raise RuntimeError("ffmpeg (хук): " + r.stderr[-1000:])
+    return tl
+
+
 def _mem_err(text):
     from .store import MEM_WORDS
     t = (text or "").lower()

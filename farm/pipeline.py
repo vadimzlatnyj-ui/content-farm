@@ -429,14 +429,41 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         os.makedirs(out_dir, exist_ok=True)
         out = os.path.join(out_dir, f"short_{cid}.mp4")
         d = mo["end"] - mo["start"]
-        subs = highlights.subtitle_lines(transcript, mo["start"], mo["end"]) if cfg["montage"].get("subtitles", True) else None
-        bl = None
-        if cfg["montage"].get("bleep"):  # запикивание мата: звук и субтитры
-            from . import bleep
-            bl = bleep.intervals(transcript, mo["start"], mo["end"]) or None
-            subs = bleep.mask_subs(subs) if subs else subs
+        want_subs = cfg["montage"].get("subtitles", True)
+        bleep_on = cfg["montage"].get("bleep")
+        from . import bleep
+
+        def subs_for(a, b, shift=0.0):
+            ss = highlights.subtitle_lines(transcript, a, b) if want_subs else []
+            if ss and bleep_on:
+                ss = bleep.mask_subs(ss)
+            bb = bleep.intervals(transcript, a, b) if bleep_on else []
+            return [(x + shift, y + shift, t) for x, y, t in ss], [(x + shift, y + shift) for x, y in bb]
+
+        src, s0, total = path, mo["start"], d
+        subs, bl = subs_for(mo["start"], mo["end"])
+        tz = mo.get("teaser")
+        tmp_hook = None
+        if tz:  # хук: самый цепляющий миг — первым, потом момент с начала
+            tmp_hook = out[:-4] + ".hook.mp4"
+            try:
+                tl = compose.precut_teaser(path, tmp_hook, tz, mo["start"], d)
+                hs, hb = subs_for(tz[0], tz[1])
+                ms, mb = subs_for(mo["start"], mo["end"], tl)
+                subs, bl = hs + ms, hb + mb
+                src, s0, total = tmp_hook, 0.0, tl + d
+            except store.LowMemory:
+                raise
+            except Exception as e:  # noqa: BLE001
+                store.log("Монтаж", f"хук не получился ({str(e)[:80]}) — ролик без него")
+                tmp_hook = None
+        subs = subs if want_subs else None
         try:
-            make_short(out, path, mo["start"], d, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl)
+            try:
+                make_short(out, src, s0, total, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl or None)
+            finally:
+                if tmp_hook and os.path.exists(tmp_hook):
+                    os.remove(tmp_hook)
         except store.LowMemory:
             if os.path.exists(out):
                 os.remove(out)
