@@ -258,6 +258,37 @@ def provider_of(cfg):
     return ai if ai in PROVIDERS else None
 
 
+_gemini_way = {}  # какой способ передать ключ сработал (новые ключи «AQ.» и старые «AIza»)
+
+
+def gemini_call(method, url, k, **kw):
+    """Ключ Gemini: старый формат «AIza…» и новый «AQ.…» (auth key из AI Studio).
+    Пробуем заголовок x-goog-api-key, затем ?key=, затем Authorization: Bearer — запоминаем, что сработало."""
+    k = k.strip()
+    ways = ["header", "query", "bearer"]
+    if k in _gemini_way:
+        ways.remove(_gemini_way[k])
+        ways.insert(0, _gemini_way[k])
+    r = None
+    for w in ways:
+        h = {"content-type": "application/json"}
+        u = url
+        if w == "header":
+            h["x-goog-api-key"] = k
+        elif w == "query":
+            u = url + ("&" if "?" in url else "?") + "key=" + k
+        else:
+            h["Authorization"] = "Bearer " + k
+        r = getattr(requests, method)(u, headers=h, **kw)
+        if r.status_code not in (400, 401, 403) or "location" in r.text.lower():
+            _gemini_way[k] = w
+            return r
+        t = r.text.lower()
+        if not any(x in t for x in ("api key", "api_key", "access_token", "unauthenticated", "credential",
+                                    "authentication", "permission")):
+            return r  # ошибка не про ключ — дальше перебирать бессмысленно
+    return r
+
 def ask(provider, prompt, cfg=None, max_tokens=2000, timeout=120):
     if provider in ("local", "cloud"):
         cfg = cfg or store.config()
@@ -299,12 +330,10 @@ def ask(provider, prompt, cfg=None, max_tokens=2000, timeout=120):
             timeout=timeout)
         _check(r)
         return "".join(b.get("text", "") for b in r.json().get("content", []))
-    r = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
-        headers={"x-goog-api-key": k, "content-type": "application/json"},
-        json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-              "generationConfig": {"maxOutputTokens": max_tokens * 4}},
-        timeout=timeout)
+    r = gemini_call("post", f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", k,
+                    json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                          "generationConfig": {"maxOutputTokens": max_tokens * 4}},
+                    timeout=timeout)
     _check(r)
     out = []
     for c in r.json().get("candidates", [])[:1]:
@@ -337,6 +366,9 @@ def _check(r):
 _HINTS = [
     ("location is not supported", "Gemini не работает из твоей страны. Нужен VPN (страна, где Gemini доступен) "
                                   "или выбери Claude / «Без нейросети»."),
+    ("access_token_type_unsupported", "Google не принял ключ «AQ.» этим способом. Создай ключ заново на "
+     "aistudio.google.com/apikey (лучше в новом проекте) и вставь целиком; если не поможет — используй Gemini "
+     "через OpenRouter («OpenRouter и др.»)."),
     ("api key not valid", "Ключ Gemini неверный. Скопируй его заново на aistudio.google.com/apikey целиком, без пробелов."),
     ("api_key_invalid", "Ключ Gemini неверный. Скопируй его заново на aistudio.google.com/apikey целиком, без пробелов."),
     ("insufficient", "На балансе сервиса нет денег. Пополни его или выбери бесплатную модель "
@@ -422,8 +454,7 @@ def list_models(provider, cfg=None):
                          headers={"x-api-key": k, "anthropic-version": "2023-06-01"}, timeout=30)
         _check(r)
         return [m["id"] for m in r.json().get("data", [])]
-    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-                     headers={"x-goog-api-key": k}, timeout=30)
+    r = gemini_call("get", "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", k, timeout=30)
     _check(r)
     out = []
     for m in r.json().get("models", []):
