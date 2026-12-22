@@ -10,3 +10,4 @@ faster-whisper>=1.0
 tzdata
 yt-dlp>=2024.1
 segno
+pystray>=0.19; sys_platform == "win32"

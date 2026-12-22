@@ -207,7 +207,8 @@ def api_status():
         "config": {**{k: cfg.get(k) for k in ("streamers", "record", "montage", "ad", "publish", "cleanup", "zalip",
                                               "sources", "describe")},
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
-                   "resume_after_reboot": cfg.get("resume_after_reboot", True)},
+                   "resume_after_reboot": cfg.get("resume_after_reboot", True),
+                   "tray": {"enabled": True, "hide_window": True, **(cfg.get("tray") or {})}},
         "paused": bool(st.get("paused")),
         "pause_reason": st.get("pause_reason") or "",
         "mem_free_gb": store.mem_free_gb(),
@@ -244,7 +245,7 @@ def _fill_descriptions():
 
 @app.post("/api/settings")
 def api_settings(patch: dict = Body(...)):
-    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe", "font", "keep_awake", "resume_after_reboot"}
+    allowed = {"record", "montage", "ad", "publish", "cleanup", "zalip", "streamers", "sources", "describe", "font", "keep_awake", "resume_after_reboot", "tray"}
     patch = {k: v for k, v in patch.items() if k in allowed}
     store.set_override(patch)
     if "streamers" in patch:
@@ -967,6 +968,29 @@ def zgen_render(data: dict = Body(...)):
     except RuntimeError as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
+
+
+@app.post("/api/race/start")
+def race_start(data: dict = Body(...)):
+    from . import racegen
+    count = max(1, min(10, int(data.get("count") or 1)))
+    try:
+        racegen.start(data, count)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
+
+
+@app.get("/api/race/status")
+def race_status():
+    from . import racegen
+    return racegen.status
+
+
+@app.post("/api/race/preview")
+def race_preview(data: dict = Body(...)):
+    from . import racegen
+    return Response(racegen.frame_png(data), media_type="image/png")
 
 
 @app.post("/api/zgen/pool_delete")

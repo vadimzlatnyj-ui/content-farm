@@ -113,6 +113,9 @@ def main():
             remote.start_lan(panel.app)
             for u in remote.lan_urls():
                 print(f"  С телефона (та же сеть Wi‑Fi): {u}")
+        from farm import tray
+        if tray.start(f"http://localhost:{port}"):
+            print("  Ферма в трее (значок у часов): правый клик — панель, пауза, выход.\n")
         if not os.environ.get("FARM_NO_BROWSER") and "--autostart" not in sys.argv:
             threading.Timer(2, lambda: webbrowser.open(f"http://localhost:{port}")).start()
     uvicorn.run(panel.app, host=host, port=port, log_level="warning", log_config=None)
@@ -132,5 +135,10 @@ if __name__ == "__main__":
         pass
     except Exception:  # noqa: BLE001
         traceback.print_exc()
+        try:
+            from farm import tray
+            tray.show_console(True)  # окно могло быть спрятано в трей — покажем ошибку
+        except Exception:  # noqa: BLE001
+            pass
         if store.FROZEN:
             input("\nОшибка. Нажми Enter, чтобы закрыть...")

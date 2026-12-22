@@ -30,11 +30,13 @@ DEFAULT_TEMPLATES = {
               "©️ Оригинал: {author}\n\n{about}\n\n{hashtags}",
     "video": "{title}\n\n🎥 Видео: {video_title}\n👤 Автор: {author}\n🔗 Оригинал: {source_url}\n\n{about}\n\n{hashtags}",
     "stream": "{title}\n\n🎮 Стример: {streamer}\n📺 Twitch: {channel_url}\n📡 Стрим: {video_title}\n\n{about}\n\n{hashtags}",
+    "gen": "{title}\n\n{about}\n\n{hashtags}",
 }
 DEFAULT_TAGS = {
     "series": "#сериал #моменты #кино #shorts",
     "video": "#shorts #интересное #моменты",
     "stream": "#стрим #twitch #shorts #моменты",
+    "gen": "#симуляция #залипалка #математика #shorts",
 }
 
 

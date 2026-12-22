@@ -145,6 +145,9 @@ dialog::backdrop{background:#0009}
     <div class="row"><label><input type="checkbox" data-t="resume_after_reboot"> Если компьютер перезагрузится во время нарезки — запустить ферму и продолжить</label></div>
     <p class="hint" style="margin:0 0 8px">Ферма стоит в автозагрузке Windows, только пока в очереди есть задания. Очередь пуста — с Windows не запускается. Прерванная серия начнётся заново, готовые ролики останутся. Браузер при таком запуске не открывается: панель — по адресу http://localhost:8000.</p>
     <div class="row"><label><input type="checkbox" data-t="keep_awake"> Не давать компьютеру уснуть, пока есть задания</label></div>
+    <div class="row"><label><input type="checkbox" data-t="tray.enabled"> Работать в трее (значок у часов: панель, пауза, выход)</label></div>
+    <div class="row"><label><input type="checkbox" data-t="tray.hide_window"> Прятать чёрное окно с логом (показать — из меню значка)</label></div>
+    <p class="hint" style="margin:0">Настройки трея применятся при следующем запуске фермы. Закрыть ферму — правый клик по значку → «Выход».</p>
   </div>
   <div class="card" style="margin-bottom:14px" id="updCard"><h2>🔄 Обновление <span class="pill" id="pUpd">…</span></h2>
     <p class="hint" style="margin:0 0 8px" id="updNow"></p>
@@ -299,6 +302,22 @@ dialog::backdrop{background:#0009}
       <p class="hint">Каждый ролик берёт случайную залипалку и старается не повторять предыдущие. Свои залипалки — любые видео (геймплей, паркур, слаймы) в папке <code>assets\my_zalip</code>: <span id="zalOwn"></span></p>
       <div class="row"><a href="/zalip"><button class="main">🎛 Генератор залипалок</button></a><button id="zalRebuild">Нарисовать новые</button><button id="zalOpen">Открыть папку своих залипалок</button></div>
       <div class="hint" id="zalMsg"></div>
+    </div>
+    <div class="card"><h2>🎲 Генератор видео «Гонка уровней» <span class="pill" id="pRace"></span></h2>
+      <p class="hint" style="margin:0 0 10px">Готовый вертикальный ролик со звуком без исходников: две колонки пробивают одинаковые уровни. Огромная постоянная сила против одного шара, чья сила растёт. Решается в последние секунды. Ролик попадает в список роликов с описанием и хэштегами.</p>
+      <div class="fields">
+        <label class="f">Сила шара<select id="rcSc"><option value="random">Случайно</option><option value="fact">× номер уровня (n!)</option><option value="double">×2 за удар</option><option value="x10">×10 за уровень</option></select></label>
+        <label class="f">Кто победит<select id="rcWin"><option value="growth">Один шар (неожиданно)</option><option value="const">Куча шаров</option><option value="random">Случайно</option></select></label>
+        <label class="f">Цвета<select id="rcTh"><option value="random">Случайно</option><option value="ice_fire">Лёд и огонь</option><option value="neon">Неон</option><option value="classic">Белый и красный</option><option value="gold">Золото и синий</option></select></label>
+        <label class="f">Шар растущей силы<select id="rcSide"><option value="random">Слева или справа</option><option value="left">Слева</option><option value="right">Справа</option></select></label>
+        <label class="f">Длина, секунд<input id="rcSec" type="number" min="20" max="120" value="45"></label>
+        <label class="f">Уровней<input id="rcLv" type="number" min="10" max="30" value="22"></label>
+        <label class="f">Сколько роликов<input id="rcN" type="number" min="1" max="10" value="1"></label>
+        <label class="f" style="grid-column:1/-1">Заголовок сверху (пусто — «Кто первым пробьёт N уровней?»)<input id="rcTitle" maxlength="60"></label>
+      </div>
+      <div class="row"><button class="main" id="rcGo">Создать</button><button id="rcPrev">Предпросмотр кадра</button></div>
+      <div class="hint" id="rcMsg"></div>
+      <img id="rcImg" hidden style="max-width:220px;border-radius:10px;margin-top:8px">
     </div>
   </div>
 
@@ -461,6 +480,11 @@ async function loadZal(){Z=await (await fetch('/api/zalip_list')).json();
  $('pZal').textContent=`${Z.total} готово · ${Z.own.length} своих`;
  $('zalKinds').textContent='В ролики идут: '+Z.presets.filter(p=>Z.enabled.includes(p.id)).map(p=>p.name).join(', ')+(Z.templates.length?` · шаблонов: ${Z.templates.filter(t=>t.enabled!==false).length}`:'');
  $('zalOwn').textContent=Z.own.length?Z.own.slice(0,8).join(', ')+(Z.own.length>8?'…':''):'пока пусто';}
+function rcOpts(){return {scenario:$('rcSc').value,winner:$('rcWin').value,theme:$('rcTh').value,side:$('rcSide').value,seconds:+$('rcSec').value,levels:+$('rcLv').value,count:+$('rcN').value,title:$('rcTitle').value}}
+$('rcGo').onclick=async()=>{const r=await fetch('/api/race/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rcOpts())});const j=await r.json();$('rcMsg').textContent=r.ok?'Рисую — ролик появится в списке роликов.':('✕ '+(j.detail||'ошибка'));rcPoll()};
+$('rcPrev').onclick=async()=>{$('rcMsg').textContent='Рисую кадр…';const r=await fetch('/api/race/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(rcOpts())});if(!r.ok){$('rcMsg').textContent='✕ не получилось';return}const b=await r.blob();$('rcImg').src=URL.createObjectURL(b);$('rcImg').hidden=false;$('rcMsg').textContent='Кадр из середины гонки (цвета и сторона при «случайно» меняются каждый раз).'};
+let rcT=null;async function rcPoll(){clearTimeout(rcT);const s=await (await fetch('/api/race/status')).json();$('pRace').textContent=s.running?`${s.done}/${s.total} · ${Math.round(s.progress*100)}%`:'';if(s.running)rcT=setTimeout(rcPoll,1500);else if(s.msg)$('rcMsg').textContent=s.msg}
+rcPoll();
 $('zalRebuild').onclick=async()=>{await post('/api/zalip_rebuild');$('zalMsg').textContent='Рисую новые залипалки — это займёт несколько минут, ход видно в блоке «Монтаж».'};
 $('zalOpen').onclick=async()=>{const r=await post('/api/open_folder',{which:'zalip'});$('zalMsg').textContent='Папка: '+r.path+' — положи туда видео, они подхватятся сами.';loadZal()};
 loadZal();setInterval(loadZal,15000);
