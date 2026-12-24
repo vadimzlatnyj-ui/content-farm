@@ -618,6 +618,11 @@ def add_teaser(mo, db, words, sec=2.0):
         mo["teaser"] = [round(x, 2) for x in ph]
         return
     t0, t1 = max(s + 2.5, h - sec * 0.8), min(e, h + sec * 0.4)  # речи рядом нет — сам миг
+    for ws, we, _w in words or []:  # не режем слова пополам
+        if ws < t0 < we:
+            t0 = ws
+        if ws < t1 < we:
+            t1 = we
     if t1 - t0 >= 1.0:
         mo["teaser"] = [round(t0, 2), round(t1, 2)]
 
@@ -669,6 +674,9 @@ def _hook_phrase(words, h, s, e):
                 cut = b - 2
             if ws[cut][1] - ws[a][0] < HOOK_MIN - 0.2:
                 cut = b
+            last = next((k for k in range(cut - 1, a - 1, -1) if ends(k)), None)
+            if last is not None and cut - last < 2:  # от новой фразы попало одно слово — без него
+                cut = last if ws[last][1] - ws[a][0] >= 0.9 else b
     t0 = ws[a][0] - 0.08
     if a > 0:
         t0 = max(t0, (ws[a - 1][1] + ws[a][0]) / 2)

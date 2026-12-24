@@ -1,0 +1,21 @@
+name: diag
+on:
+  push:
+    branches: [sync-test]
+jobs:
+  d:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -q pyyaml numpy pycairo pillow streamlink requests yt-dlp
+      - shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer ${{ github.token }}" } https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest
+          $a = $rel.assets | Where-Object { $_.name -match '^ffmpeg-n[0-9.]+-latest-win64-gpl-[0-9.]+\.zip$' } | Select-Object -First 1
+          Invoke-WebRequest $a.browser_download_url -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ff
+          $env:PATH = (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName + ";" + $env:PATH
+          $env:PYTHONUTF8 = "1"
+          python build_exe/diag_live.py
