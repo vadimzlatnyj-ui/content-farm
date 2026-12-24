@@ -558,7 +558,8 @@ def _one(opts, k, count):
     cid = time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:4]
     out_dir = os.path.join(store.CLIPS, "Гонка_уровней")
     os.makedirs(out_dir, exist_ok=True)
-    out = os.path.join(out_dir, f"short_{cid}.mp4")
+    from . import clipname
+    out = os.path.join(out_dir, f"short_{cid}.mp4")  # имя по названию — когда ролик готов
 
     def prog(p):
         status["progress"] = (k + p) / count
@@ -593,6 +594,7 @@ def _one(opts, k, count):
     }
     describe.refresh(clip, cfg)
     store.add_clip(clip)
+    clipname.rename(clip)
 
 
 def start(opts, count=1):

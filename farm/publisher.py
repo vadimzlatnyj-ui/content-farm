@@ -2,6 +2,7 @@
 import os
 import shutil
 import time
+import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -28,7 +29,7 @@ def accounts():
 
 def upload(path):
     h = _headers()
-    r = requests.post(f"{API}/media/uploads", headers=h, json={"filename": os.path.basename(path)}, timeout=30)
+    r = requests.post(f"{API}/media/uploads", headers=h, json={"filename": f"{uuid.uuid4().hex}.mp4"}, timeout=30)
     r.raise_for_status()
     j = r.json()
     with open(path, "rb") as f:
@@ -78,7 +79,8 @@ def publish(clip, cfg=None):
                               published_ts=time.time(), posts=ids, error="")
         else:
             src = os.path.join(store.ROOT, clip["file"])
-            dst = os.path.join(store.READY, f"{clip['id']}.mp4")
+            from . import clipname
+            dst = clipname.path_for(store.READY, clip.get("title"), clip.get("kind"), clip.get("streamer"))
             shutil.copy2(src, dst)
             with open(dst[:-4] + ".txt", "w", encoding="utf-8") as f:
                 f.write((clip.get("description") or f"{clip['title']}\n{clip.get('caption', '')}") + "\n")

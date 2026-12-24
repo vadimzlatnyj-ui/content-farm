@@ -445,7 +445,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         cid = time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:4]
         out_dir = os.path.join(store.CLIPS, group)
         os.makedirs(out_dir, exist_ok=True)
-        out = os.path.join(out_dir, f"short_{cid}.mp4")
+        from . import clipname
+        out = clipname.path_for(out_dir, mo.get("title"), kind, name)
         d = mo["end"] - mo["start"]
         want_subs = cfg["montage"].get("subtitles", True)
         bleep_on = cfg["montage"].get("bleep")

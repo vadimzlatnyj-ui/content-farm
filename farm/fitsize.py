@@ -96,6 +96,8 @@ def finish(path, duration, cfg):
     os.makedirs(big, exist_ok=True)
     new = os.path.join(big, os.path.basename(path))
     if os.path.abspath(new) != os.path.abspath(path):
+        from . import clipname
+        new = clipname.free(new)
         shutil.move(path, new)
     store.log("Монтаж", f"{os.path.basename(path)}: больше {mb:g} МБ, {why} — в папке {os.path.relpath(big, store.ROOT)}")
     return new
@@ -140,7 +142,8 @@ def _redo(cid, cfg):
         if size <= mb * 1_000_000 and "_Больше_" in c["file"]:  # ужался — возвращаем в обычную папку
             home = os.path.join(store.CLIPS, _group(new))
             os.makedirs(home, exist_ok=True)
-            new = shutil.move(new, os.path.join(home, os.path.basename(new)))
+            from . import clipname
+            new = shutil.move(new, clipname.free(os.path.join(home, os.path.basename(new))))
     except OSError:
         return "busy"
     if new != old:

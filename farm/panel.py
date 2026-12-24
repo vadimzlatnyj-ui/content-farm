@@ -318,6 +318,8 @@ def api_clip(cid: str, action: str, data: dict = Body(default={})):
             c["title"] = str(data.get("title", ""))[:100]
             describe.refresh(c)
             store.save()
+        from . import clipname
+        clipname.rename(c)
     elif action == "meta":  # поля описания: сезон, серия, автор…
         with store._lock:
             meta = dict(c.get("meta") or {})

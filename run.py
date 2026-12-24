@@ -107,7 +107,8 @@ def main():
         threading.Thread(target=fn, daemon=True).start()
     from farm import winauto
     winauto.start()
-    from farm import fitsize
+    from farm import clipname, fitsize
+    clipname.rename_old()
     n = fitsize.redo_all(only_folder=True)
     if n:
         store.log("Монтаж", f"ужимаю ролики, которые не ужались в прошлый раз: {n}")
