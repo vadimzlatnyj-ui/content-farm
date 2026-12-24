@@ -68,6 +68,7 @@ CAMPAIGNS = [
     # просто стримеры Twitch: запись эфиров и нарезка, без ТЗ и своего баннера
     {"id": "t2x2", "streamer": {"channel": "t2x2", "enabled": True, "caption": "twitch: t2x2"}},
     {"id": "stintik", "streamer": {"channel": "stintik", "enabled": True, "caption": "twitch: stintik"}},
+    {"id": "lagoda1337", "streamer": {"channel": "lagoda1337", "enabled": True, "caption": "twitch: lagoda1337"}},
 ]
 
 
