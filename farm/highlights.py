@@ -253,8 +253,9 @@ def _ask_moments(provider, text, count, lmin, lmax, cfg, name, kind, episode):
         "Не бери заставку и вступительную песню, титры, «ранее в сериале», анонс следующей серии, рекламу, "
         "приветствия и просьбы подписаться. "
         "Начинай момент сразу с действия, без раскачки и вступлений. "
-        "Для каждого укажи hook — секунду (из этих же таймкодов) самого цепляющего мига внутри момента: крик, "
-        "реакция, фейл, панчлайн, неожиданный поворот; его покажем первым, в первые 2 секунды ролика. "
+        "Для каждого укажи hook — секунду (из этих же таймкодов), где звучит самая цепляющая фраза внутри момента: "
+        "неожиданное заявление, вопрос, крик, спор, реакция. Фраза должна быть понятна сама по себе и вызывать вопрос "
+        "«что случилось?», но не раскрывать развязку; её покажем первой, в самом начале ролика. "
         "Если ничего по-настоящему интересного нет — верни меньше или пустой массив. "
         "Для каждого придумай название, как на популярном канале с нарезками: 3–8 слов, живым разговорным языком, "
         "конкретно, что произошло в этом моменте, чтобы захотелось посмотреть, но без вранья и без спойлера концовки. "
@@ -593,7 +594,7 @@ def _dialogue_moment(mo, transcript, lmin, lmax):
 
 def add_teaser(mo, db, words, sec=2.0):
     """Хук: самый цепляющий миг момента (от нейросети или по всплеску громкости) показываем первым,
-    2 секунды, затем вспышка — и момент с начала. Если начало и так самое яркое — тизер не нужен."""
+    почти целая фраза, затем плавный переход — и момент с начала. Если начало и так самое яркое — тизер не нужен."""
     s, e = mo["start"], mo["end"]
     if e - s < 12 or sec <= 0:
         return
@@ -612,15 +613,77 @@ def add_teaser(mo, db, words, sec=2.0):
     peak = float(np.max(score[max(0, int(h) - 1):int(h) + 2]))
     if mo.get("hook") is None and (peak < 3 or head >= 0.85 * peak):
         return  # начало и так цепляет (или ярких всплесков нет)
-    t0, t1 = h - sec * 0.6, h + sec * 0.4
+    ph = _hook_phrase(words or [], h, s, e)
+    if ph:
+        mo["teaser"] = [round(x, 2) for x in ph]
+        return
+    t0, t1 = max(s + 2.5, h - sec * 0.8), min(e, h + sec * 0.4)  # речи рядом нет — сам миг
     for ws, we, _w in words or []:  # не режем слова пополам
         if ws < t0 < we:
             t0 = ws
         if ws < t1 < we:
             t1 = we
-    t0, t1 = max(s + 2.5, t0), min(e, t1)
     if t1 - t0 >= 1.0:
-        mo["teaser"] = [round(t0, 2), round(min(t1, t0 + sec + 1.0), 2)]
+        mo["teaser"] = [round(t0, 2), round(t1, 2)]
+
+
+HOOK_MIN, HOOK_MAX = 1.6, 5.0  # длина фразы-завлекалки, секунд
+
+
+def _hook_phrase(words, h, s, e):
+    """Фраза для начала ролика: с первого слова фразы и почти до конца — обрывается перед последним словом,
+    чтобы смысл был понятен, а развязка осталась. Режем только в промежутках между словами."""
+    ws = [w for w in words if w[0] >= s + 2.0 and w[1] <= e + 0.05]
+    if not ws:
+        return None
+    i = min(range(len(ws)), key=lambda k: 0 if ws[k][0] <= h <= ws[k][1] else min(abs(ws[k][0] - h), abs(ws[k][1] - h)))
+    if min(abs(ws[i][0] - h), abs(ws[i][1] - h)) > 1.5 and not ws[i][0] <= h <= ws[i][1]:
+        return None
+
+    def ends(k):  # после слова k заканчивается фраза
+        return k + 1 >= len(ws) or ws[k][2].rstrip("»\"')").endswith(END_P) or ws[k + 1][0] - ws[k][1] >= 0.7
+    a = i
+    while a > 0 and not ends(a - 1):
+        a -= 1
+    b = i
+    while not ends(b):
+        b += 1
+    # фраза короткая — добавляем соседнюю, чтобы было о чём речь
+    while ws[b][1] - ws[a][0] < HOOK_MIN and b + 1 < len(ws) and ws[b + 1][0] - ws[b][1] < 1.2:
+        b += 1
+        while not ends(b):
+            b += 1
+    while ws[b][1] - ws[a][0] < HOOK_MIN and a > 0 and ws[a][0] - ws[a - 1][1] < 1.2:
+        a -= 1
+        while a > 0 and not ends(a - 1):
+            a -= 1
+    # слишком длинная — начинаем с паузы или запятой поближе к яркому месту
+    if ws[b][1] - ws[a][0] > HOOK_MAX:
+        lim = [k for k in range(a, i + 1) if ws[i][1] - ws[k][0] <= HOOK_MAX - 1.0]
+        soft = [k for k in lim if k == a or ws[k - 1][2].endswith((",", "-", "—", ":", ";"))
+                or ws[k][0] - ws[k - 1][1] >= 0.25]
+        a = soft[0] if soft else lim[0] if lim else i
+        while b > i and ws[b][1] - ws[a][0] > HOOK_MAX:
+            b -= 1
+        cut = b  # конец и так раньше конца фразы — интрига есть
+    else:
+        cut = b
+        if b - a >= 4:  # фраза из 5+ слов: последнее слово (или два коротких) — уже в самом ролике
+            cut = b - 1
+            if len(ws[b][2].strip(".,!?…")) <= 3 and b - a >= 6:
+                cut = b - 2
+            if ws[cut][1] - ws[a][0] < HOOK_MIN - 0.2:
+                cut = b
+            last = next((k for k in range(cut - 1, a - 1, -1) if ends(k)), None)
+            if last is not None and cut - last < 2:  # от новой фразы попало одно слово — без него
+                cut = last if ws[last][1] - ws[a][0] >= 0.9 else b
+    t0 = ws[a][0] - 0.08
+    if a > 0:
+        t0 = max(t0, (ws[a - 1][1] + ws[a][0]) / 2)
+    t1 = ws[cut][1] + 0.1
+    if cut + 1 < len(ws):
+        t1 = min(t1, (ws[cut][1] + max(ws[cut][1], ws[cut + 1][0])) / 2 + 0.02)
+    return (t0, t1) if t1 - t0 >= 1.0 else None
 
 
 def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_total=0, episode="",

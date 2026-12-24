@@ -333,11 +333,11 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
     if top_video and has_audio(top_video):  # у видео может не быть звука
         if bleeps:  # мат: звук глушится, поверх — писк
             cond = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in bleeps)
-            audio_parts.append(f"[{i_top}:a]aresample=44100,volume='if({cond},0,1)':eval=frame[a_top]")
+            audio_parts.append(f"[{i_top}:a]aresample=44100:async=1:first_pts=0,volume='if({cond},0,1)':eval=frame[a_top]")
             i_b = add_input(["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "sine=frequency=1000:sample_rate=44100"])
             audio_parts.append(f"[{i_b}:a]aformat=channel_layouts=stereo,volume='if({cond},0.35,0)':eval=frame[a_bl]")
         else:
-            audio_parts.append(f"[{i_top}:a]aresample=44100,volume=1.0[a_top]")
+            audio_parts.append(f"[{i_top}:a]aresample=44100:async=1:first_pts=0,volume=1.0[a_top]")
     if pings_wav:
         i_p = add_input(["-ss", f"{bottom_start:.3f}", "-t", f"{duration:.3f}", "-i", pings_wav])
         audio_parts.append(f"[{i_p}:a]aresample=44100,volume={ping_volume}[a_p]")
@@ -369,27 +369,46 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
     return out_path
 
 
-def precut_teaser(src, out, teaser, start, duration, ffmpeg="ffmpeg", flash=0.14):
-    """Склеивает «хук» (кусок teaser=[t0, t1]) + вспышку + момент с начала в один временный файл.
+TRANS = 0.4  # переход от хука к моменту, секунд
+
+
+def precut_teaser(src, out, teaser, start, duration, ffmpeg="ffmpeg", trans="hblur"):
+    """Склеивает «хук» (кусок teaser=[t0, t1]) + плавный переход + момент с начала в один временный файл.
+    На переходе последний кадр хука замирает и смазывается, как при резком повороте камеры, поверх — «вжух»; речь момента при этом не теряется.
+    У каждого куска картинка и звук выравниваются до одной и той же длины: в записях эфиров бывают пропуски
+    и разное начало дорожек, и без этого голос после склейки расходился с картинкой.
     Возвращает длину хука в секундах."""
     t0, t1 = teaser
-    tl = max(0.5, t1 - t0)
-    aud = has_audio(src)
-    norm = "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,format=yuv420p"
-    f = [f"[0:v]{norm},fade=t=out:st={max(0.0, tl - flash):.3f}:d={flash:.3f}:color=white[v0]",
-         f"[1:v]{norm},fade=t=in:st=0:d={flash + 0.06:.3f}:color=white[v1]"]
-    if aud:
-        f += [f"[0:a]aresample=44100,afade=t=out:st={max(0.0, tl - 0.08):.3f}:d=0.08[a0]",
-              "[1:a]aresample=44100,afade=t=in:st=0:d=0.05[a1]",
-              "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"]
+    tl = round(max(0.5, t1 - t0) * 30) / 30  # ровно по кадрам
+    dur = max(1.0, round(duration * 30) / 30)
+
+    def vid(i, d, tail):
+        return (f"[{i}:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30:start_time=0,"
+                f"tpad=stop_mode=clone:stop_duration=30,trim=duration={d + tail:.4f},setpts=PTS-STARTPTS,"
+                f"format=yuv420p,settb=AVTB[v{i}]")
+
+    def snd(i, d, fades):
+        return (f"[{i}:a]aresample=44100:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"apad,atrim=duration={d:.4f},asetpts=PTS-STARTPTS,{fades}[a{i}]")
+
+    f = [vid(0, tl, TRANS), vid(1, dur, 0),
+         f"[v0][v1]xfade=transition={trans}:duration={TRANS}:offset={tl:.4f},format=yuv420p[v]"]
+    if has_audio(src):
+        ms = int(max(0.0, tl - 0.12) * 1000)
+        f += [snd(0, tl, f"afade=t=out:st={max(0.0, tl - 0.12):.3f}:d=0.12"),
+              snd(1, dur, "afade=t=in:st=0:d=0.06"),
+              "[a0][a1]concat=n=2:v=0:a=1[sp]",
+              "anoisesrc=color=pink:duration=0.6:amplitude=0.9:sample_rate=44100,highpass=f=500,lowpass=f=6000,"
+              "afade=t=in:d=0.22:curve=qua,afade=t=out:st=0.22:d=0.38:curve=qua,volume=0.5,"
+              f"aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={ms}|{ms}[wh]",
+              "[sp][wh]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97[a]"]
         amap = ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
     else:
-        f += ["[v0][v1]concat=n=2:v=1:a=0[v]"]
         amap = []
     cmd = [ffmpeg, "-y", "-v", "error", "-ss", f"{t0:.3f}", "-t", f"{tl:.3f}", "-i", src,
-           "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", src, "-filter_complex", ";".join(f),
-           "-map", "[v]", *amap, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+           "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-filter_complex", ";".join(f),
+           "-map", "[v]", *amap, "-t", f"{tl + dur:.4f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         if _mem_err(r.stderr):
             from .store import LowMemory
