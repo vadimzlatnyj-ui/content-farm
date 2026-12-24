@@ -9,7 +9,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, compose, describe, gpu, pipeline, remote, publisher, recorder, sources, store, updater, zalip, zalipgen
+from . import adprofiles, ai, compose, describe, gpu, pipeline, remote, publisher, recorder, sources, store, updater, zalip, zalipgen
 
 app = FastAPI(title="Контент-ферма")
 app.mount("/clips", StaticFiles(directory=store.CLIPS), name="clips")
@@ -181,7 +181,7 @@ async def api_upload(request: Request, kind: str = "video", name: str = "", layo
     meta = {"author": author, "season": season}
     try:
         jobs = sources.add(kind, path, name or (base if kind == "video" else "") or base, layout=layout or None,
-                           ad=(ad == "1") if ad in ("0", "1") else None, meta=meta)
+                           ad=adprofiles.normalize_choice(ad), meta=meta)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     store.log("Задания", f"загружено с {remote.client_ip(request)}: {fname} ({size // (1 << 20)} МБ)")
@@ -206,6 +206,8 @@ def api_status():
     return {
         "config": {**{k: cfg.get(k) for k in ("streamers", "record", "montage", "ad", "publish", "cleanup", "zalip",
                                               "sources", "describe")},
+                   "ads": [{k: v for k, v in p.items() if k not in ("image", "midroll")}
+                           | {"has_files": adprofiles.has_files(p)} for p in adprofiles.profiles(cfg)],
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
                    "resume_after_reboot": cfg.get("resume_after_reboot", True),
                    "tray": {"enabled": True, "hide_window": True, **(cfg.get("tray") or {})}},
@@ -502,8 +504,39 @@ def api_streamer_preview(channel: str):
 AD_FILES = {"banner": ("image", "assets/ad_banners"), "midroll": ("midroll", "assets/ad_midrolls")}
 
 
+def _ad_cfg(pid):
+    """Настройки, где действующая реклама — выбранная в панели."""
+    cfg = store.config()
+    p = adprofiles.get(cfg, pid or "main")
+    if not p:
+        raise HTTPException(404, "нет такой рекламы")
+    return adprofiles.with_profile(cfg, p)
+
+
+@app.post("/api/ads")
+def api_ads_create(data: dict = Body(...)):
+    try:
+        return {"ok": True, "id": adprofiles.create(data.get("name"))["id"]}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/ads/{pid}")
+def api_ads_update(pid: str, patch: dict = Body(...)):
+    if not adprofiles.update(pid, patch):
+        raise HTTPException(404, "нет такой рекламы")
+    return {"ok": True}
+
+
+@app.post("/api/ads/{pid}/delete")
+def api_ads_delete(pid: str):
+    if not adprofiles.remove(pid):
+        raise HTTPException(400, "эту рекламу удалить нельзя")
+    return {"ok": True}
+
+
 @app.post("/api/ad_upload")
-async def api_ad_upload(request: Request, what: str = "banner"):
+async def api_ad_upload(request: Request, what: str = "banner", ad: str = "main"):
     """Загрузка баннера (картинка, GIF, видео) или мидролла (видео со звуком). Тело — сам файл."""
     from . import ads
     if what not in AD_FILES:
@@ -515,10 +548,12 @@ async def api_ad_upload(request: Request, what: str = "banner"):
         raise HTTPException(400, "нужно видео (MP4, MOV, WEBM)" if what == "midroll"
                             else "нужна картинка (PNG, JPG, WEBP), GIF или видео (MP4, MOV, WEBM)")
     key, folder = AD_FILES[what]
+    if _ad_cfg(ad)["ad"]["id"] != "main":
+        folder = adprofiles.folder(ad) + ("/midrolls" if what == "midroll" else "/banners")
     fdir = os.path.join(store.ROOT, folder)
     os.makedirs(fdir, exist_ok=True)
     # прежний одиночный файл (старые версии) переносим в папку, чтобы он не пропал
-    old = ads.resolve(store.config().get("ad", {}).get(key))
+    old = ads.resolve(store.config().get("ad", {}).get(key)) if ad == "main" else None
     if old and os.path.isfile(old) and os.path.dirname(old) != fdir:
         os.replace(old, os.path.join(fdir, os.path.basename(old)))
     from urllib.parse import unquote
@@ -542,19 +577,20 @@ async def api_ad_upload(request: Request, what: str = "banner"):
         os.remove(tmp)
         raise HTTPException(400, "файл пустой")
     os.replace(tmp, dst)
-    store.set_override({"ad": {key: folder}})
+    if ad == "main":
+        store.set_override({"ad": {key: folder}})
     store.log("Реклама", ("мидролл" if what == "midroll" else "баннер") + f" загружен: {os.path.basename(dst)}")
     return {"ok": True, "file": folder + "/" + os.path.basename(dst)}
 
 
-def _ad_files(what):
+def _ad_files(what, pid="main"):
     from . import ads
-    ad = pipeline.ad_settings(store.config(), force=True)
+    ad = pipeline.ad_settings(_ad_cfg(pid), force=True)
     return ads.files(ad.get("midroll" if what == "midroll" else "image"))
 
 
-def _ad_file(what, name=""):
-    fs = _ad_files(what)
+def _ad_file(what, name="", pid="main"):
+    fs = _ad_files(what, pid)
     return next((f for f in fs if os.path.basename(f) == name), None) if name else (fs[0] if fs else None)
 
 
@@ -562,7 +598,7 @@ def _ad_file(what, name=""):
 def api_ad_delete(data: dict = Body(...)):
     """Убрать один баннер или мидролл."""
     what, name = data.get("what", "banner"), data.get("name", "")
-    f = _ad_file(what, name) if name else None
+    f = _ad_file(what, name, data.get("ad") or "main") if name else None
     if not f:
         raise HTTPException(404, "файл не найден")
     os.remove(f)
@@ -571,12 +607,12 @@ def api_ad_delete(data: dict = Body(...)):
 
 
 @app.get("/api/ad_thumb")
-def api_ad_thumb(what: str = "banner", name: str = ""):
+def api_ad_thumb(what: str = "banner", name: str = "", ad: str = "main"):
     """Миниатюра баннера / мидролла (для видео — кадр из середины)."""
     import subprocess
     import tempfile
     from . import ads
-    f = _ad_file(what, name)
+    f = _ad_file(what, name, ad)
     if not f:
         raise HTTPException(404)
     if ads.kind_of(f) == "image":
@@ -597,9 +633,9 @@ def api_ad_image():
 
 
 @app.get("/api/ad_checks")
-def api_ad_checks(layout: str = "split"):
+def api_ad_checks(layout: str = "split", ad: str = "main"):
     from . import ads
-    ad = pipeline.ad_settings(store.config(), force=True)
+    ad = pipeline.ad_settings(_ad_cfg(ad), force=True)
     out = {"checks": ads.checks(ad, layout != "split"),
            "banners": [os.path.basename(f) for f in ads.files(ad.get("image"))],
            "midrolls": [os.path.basename(f) for f in ads.files(ad.get("midroll"))]}
@@ -637,7 +673,7 @@ def api_ad_test(data: dict = Body(default={})):
     """Тестовый ролик с рекламой по текущим настройкам: clips/_ad_test.mp4."""
     import tempfile
     from . import ads
-    cfg = store.config()
+    cfg = _ad_cfg(data.get("ad"))
     seconds = max(8, min(60, int(data.get("seconds", 35))))
     layout = data.get("layout", "split")
     tmp = tempfile.mkdtemp(prefix="adtest_")
@@ -656,15 +692,17 @@ def api_ad_test(data: dict = Body(default={})):
 
 
 @app.get("/api/ad_preview")
-def api_ad_preview(layout: str = "split", what: str = "banner", name: str = ""):
+def api_ad_preview(layout: str = "split", what: str = "banner", name: str = "", ad: str = "main"):
     """Кадр с рекламой: как она встанет в ролик. what=midroll — кадр во время мидролла (стоп-кадр)."""
     import subprocess
     import tempfile
     from . import ads, compose
-    cfg = store.config()
+    pid, cfg = ad, _ad_cfg(ad)
     ad = dict(pipeline.ad_settings(cfg, force=True))
-    ad["image"] = (_ad_file("banner", name) if what == "banner" else None) or _ad_file("banner")
-    ad["midroll"] = (_ad_file("midroll", name) if what == "midroll" else None) or _ad_file("midroll")
+    ad["image"] = (_ad_file("banner", name, pid) if what == "banner" else None) or _ad_file("banner", "", pid)
+    ad["midroll"] = (_ad_file("midroll", name, pid) if what == "midroll" else None) or _ad_file("midroll", "", pid)
+    if what == "banner" and pid != "main" and not ad["image"]:
+        raise HTTPException(404, "баннер не загружен")
     tmp = tempfile.mkdtemp(prefix="adp_")
     out, png = os.path.join(tmp, "p.mp4"), os.path.join(tmp, "p.png")
     full = layout != "split"
@@ -694,7 +732,7 @@ def api_ad_preview(layout: str = "split", what: str = "banner", name: str = ""):
 def api_add_jobs(data: dict = Body(...)):
     try:
         jobs = sources.add(data.get("kind", "video"), data.get("target", ""), data.get("name", ""),
-                           layout=data.get("layout") or None, ad=data.get("ad"), meta=data.get("meta"),
+                           layout=data.get("layout") or None, ad=adprofiles.normalize_choice(data.get("ad")), meta=data.get("meta"),
                            whole_playlist=data.get("playlist", True) is not False)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e

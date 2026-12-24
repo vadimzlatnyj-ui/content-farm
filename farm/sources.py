@@ -107,7 +107,7 @@ def add(kind, target, name="", layout=None, ad=None, meta=None, whole_playlist=T
         if layout in ("split", "full", "crop"):
             j["layout"] = layout
         if ad is not None:
-            j["ad"] = bool(ad)
+            j["ad"] = ad if isinstance(ad, str) else bool(ad)
         m = {k: str(v).strip() for k, v in (meta or {}).items() if str(v or "").strip()}
         if j.get("url"):
             m.setdefault("source_url", j["url"])

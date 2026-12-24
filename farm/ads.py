@@ -331,7 +331,8 @@ def checks(ad, layout_full=False):
         res.append({"ok": sh >= MIN_SHARE, "text": f"{name}баннер занимает {sh * 100:.1f}% экрана "
                                                   f"(нужно не меньше {MIN_SHARE * 100:.1f}%){need}{extra}"})
     if not imgs and (mode != "midroll" or ad.get("banner_after_30", True)):
-        res.append({"ok": False, "text": "Не загружен стандартный баннер — в роликах будет заглушка"})
+        res.append({"ok": False, "text": "Не загружен стандартный баннер — в роликах будет заглушка"
+                    if ad.get("id", "main") == "main" else "Не загружен баннер — ставиться будет только то, что загружено"})
     if mode == "midroll":
         mfs = files(ad.get("midroll"))
         if not mfs:

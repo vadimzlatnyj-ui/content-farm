@@ -252,7 +252,7 @@ def ad_settings(cfg, force=False):
     out = dict(a)
     for k, default in (("image", "assets/ad_banners"), ("midroll", "assets/ad_midrolls")):
         v = a.get(k)
-        if not ads.resolve(v) and ads.resolve(default):  # старый путь из config.yaml не найден — берём встроенные
+        if a.get("id", "main") in ("main", "own") and not ads.resolve(v) and ads.resolve(default):  # старый путь из config.yaml не найден — берём встроенные
             v = default
         if v and not os.path.isabs(v):
             out[k] = os.path.join(store.ROOT, v)
@@ -268,6 +268,8 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
     if ad_cfg:  # из папки с несколькими баннерами / мидроллами берём по одному на ролик
         ad_cfg = {**ad_cfg, "image": ads.pick(ad_cfg.get("image")), "midroll": ads.pick(ad_cfg.get("midroll"))}
     pl = ads.plan(duration, ad_cfg)
+    if ad_cfg and pl["banner"] and not ad_cfg.get("image") and ad_cfg.get("id", "main") not in ("main", "own"):
+        pl["banner"] = None  # у своей рекламы нет баннера — заглушку не ставим
     if not cfg["montage"].get("title_on_video", False):
         title = ""  # название остаётся в описании, но не пишется поверх видео
     ad_c = None
@@ -388,8 +390,6 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         cfg = apply_streamer(cfg, s)
         if not layout_override and s.get("layout"):
             layout_override = s["layout"]
-        if ad is None and s.get("ad") in (True, False):
-            ad = s["ad"]
         caption = caption or s.get("caption", "")
         meta["streamer"] = s["channel"]
         meta["channel_url"] = recorder.stream_url(s)
@@ -421,6 +421,10 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
 
     if layout_override:
         layout = layout_override
+    from . import adprofiles
+    cands = adprofiles.candidates(cfg, "stream" if s else kind, name, meta, s, ad)
+    if cands:
+        store.log("Монтаж", f"{name}: реклама — " + ", ".join(p["name"] for p in cands))
     if s and kind == "video":  # VOD или клип стримера — это стрим: описание со стримером и ссылкой на канал
         kind = "stream"
     moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress,
@@ -463,9 +467,11 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
                 store.log("Монтаж", f"хук не получился ({str(e)[:80]}) — ролик без него")
                 tmp_hook = None
         subs = subs if want_subs else None
+        prof = adprofiles.pick(cands)
         try:
             try:
-                make_short(out, src, s0, total, mo.get("title", ""), subs, cfg, layout, ad, bleeps=bl or None,
+                make_short(out, src, s0, total, mo.get("title", ""), subs,
+                           adprofiles.with_profile(cfg, prof) if prof else cfg, layout, bool(prof), bleeps=bl or None,
                            kind=kind)
             finally:
                 if tmp_hook and os.path.exists(tmp_hook):
@@ -489,7 +495,8 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
             "mb": round(os.path.getsize(out) / 1e6, 1),
             "created": time.strftime("%Y-%m-%d %H:%M"),
             "status": "queued" if cfg["publish"].get("enabled") else "ready",
-            "meta": dict(meta), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),
+            "ad_name": prof["name"] if prof else "",
+            "meta": adprofiles.apply_meta(meta, prof), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),
         }
         describe.refresh(clip, cfg)
         store.add_clip(clip)

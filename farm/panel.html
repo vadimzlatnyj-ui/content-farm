@@ -239,7 +239,7 @@ dialog::backdrop{background:#0009}
       <div class="row"><input id="jName" placeholder="Название (необязательно)" style="flex:1" aria-label="Название"></div>
       <div class="row"><input id="jAuthor" placeholder="Автор / канал оригинала (если знаешь)" style="flex:1" aria-label="Автор оригинала"><input id="jSeason" placeholder="Сезон" style="width:90px" aria-label="Сезон" hidden></div>
       <div class="row"><select id="jLayout" aria-label="Вид роликов" style="flex:1 1 220px"><option value="">Вид: как в настройках</option><option value="split">С залипалкой снизу</option><option value="full">Без залипалки · размытый фон</option><option value="crop">Без залипалки · обрезка по центру</option></select>
-        <label class="switch"><input type="checkbox" id="jAd"> с рекламой</label>
+        <select id="jAd" aria-label="Реклама" style="flex:1 1 180px"></select>
         <label class="switch" title="Ссылка на плейлист или канал — нарезать все его видео"><input type="checkbox" id="jPl" checked> весь плейлист</label>
         <button class="main" id="jAdd">Нарезать</button></div>
       <div class="row"><input type="file" id="upFile" accept="video/*,.mkv,.ts" multiple hidden><button id="upBtn">📤 Загрузить видео с телефона / компьютера…</button></div>
@@ -329,7 +329,15 @@ dialog::backdrop{background:#0009}
   </dialog>
 
   <div class="grid" style="margin-top:14px">
-    <div class="card"><h2>Реклама в ролике <label class="switch"><input type="checkbox" data-t="ad.enabled"> вкл</label></h2>
+    <div class="card" id="adCard"><h2>Реклама <label class="switch"><input type="checkbox" data-t="ad.enabled"> вкл</label></h2>
+      <p class="hint" style="margin:0 0 8px">Реклам может быть сколько угодно: у каждой свои баннеры, настройки и место показа. Выбери рекламу — всё ниже относится к ней.</p>
+      <div class="row" id="adTabs" role="group" aria-label="Какая реклама"></div>
+      <div class="row" id="adNewRow" hidden><input id="adNewName" maxlength="60" placeholder="Название, например: Лагода" style="flex:1" aria-label="Название новой рекламы"><button class="main" id="adNewOk">Создать</button></div>
+      <div class="row"><label class="f" style="flex:1">Название рекламы<input data-s="ad.name" maxlength="60"></label><button id="adDel" style="align-self:flex-end">Удалить рекламу</button></div>
+      <fieldset id="adTg" style="border:1px solid var(--line,#333);border-radius:10px;padding:8px 12px;margin:8px 0"><legend style="font-size:13px">Где показывать</legend>
+        <div class="row" id="adTgKinds"></div><div class="row" id="adTgStr"></div>
+        <label class="f" style="display:block">Слова в названии сериала, видео или канала — через запятую<input id="adTgNames" placeholder="Кухня, СеняФедя"></label>
+        <div class="hint" id="adTgMsg" style="margin:6px 0 0"></div></fieldset>
       <div class="fields">
         <label class="f">Формат<select data-s="ad.mode"><option value="banner">Стандартный баннер — весь ролик</option><option value="midroll">Баннер с озвучкой (мидролл, стоп-кадр)</option><option value="slot">Свой интервал (с N-й секунды)</option><option value="constant" hidden>Баннер весь ролик</option></select></label>
         <label class="f" data-adm="midroll">Секунда мидролла<input data-s="ad.midroll_at" placeholder="auto — по регламенту"></label>
@@ -341,6 +349,8 @@ dialog::backdrop{background:#0009}
         <label class="f">Ширина, px<input type="number" min="200" max="1080" step="10" data-s="ad.width"></label>
         <label class="f" id="adY">Своя высота, px<input type="number" min="0" max="1800" data-s="ad.y"></label>
         <label class="f">Убрать фон у видео<select data-s="ad.chroma"><option value="auto">Сам (по цвету фона)</option><option value="none">Не убирать</option><option value="green">Зелёный (хромакей)</option><option value="blue">Синий</option><option value="black">Чёрный</option><option value="white">Белый</option></select></label>
+        <label class="f">Хэштеги рекламы<input data-s="ad.tags" placeholder="#playerok"></label>
+        <label class="f" style="grid-column:1/-1">Обязательные строки в описание<textarea data-s="ad.desc_extra" rows="2" style="width:100%;background:var(--bg,#0e0c16);color:inherit;border:1px solid var(--line,#333);border-radius:8px;padding:8px 10px;box-sizing:border-box;font:inherit" placeholder="Ссылка или текст из ТЗ рекламы"></textarea></label>
       </div>
       <div class="row"><input type="file" id="adFile" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adUp">Добавить баннер…</button><span class="hint" id="adBanTxt" style="margin:0"></span></div>
       <div class="adlist" id="adBanList"></div>
@@ -378,10 +388,39 @@ const KN={stream:'стрим',video:'видео',series:'сериал',gen:'ге
 const JS={queued:'в очереди',working:'в работе',done:'готово',error:'ошибка',cancelled:'отменено'};
 const get=(o,p)=>p.split('.').reduce((a,k)=>a?.[k],o);
 async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
+let curAd='main',adTabKey='',adTgKey='',jAdKey='';
+const AD_KINDS=[['all','Везде (стримы, видео, сериалы)'],['streams','Все стримы'],['video','Все видео'],['series','Все сериалы'],['gen','Генератор «Гонка уровней»']];
+function saveSet(path,val){return path.startsWith('ad.')?post('/api/ads/'+curAd,{[path.slice(3)]:val}):post('/api/settings',patchOf(path,val))}
+function renderAds(c){
+ const tk=JSON.stringify([curAd,c.ads.map(p=>[p.id,p.name,p.enabled])]);
+ if(tk!==adTabKey){adTabKey=tk;$('adTabs').innerHTML=c.ads.map(p=>`<button data-adtab="${esc(p.id)}" aria-pressed="${p.id===curAd}" class="${p.id===curAd?'main':''}">${p.enabled?'●':'○'} ${esc(p.name)}</button>`).join('')+'<button data-adnew="1">+ Новая реклама</button>'}
+ $('adDel').hidden=curAd==='main';
+ const jk=JSON.stringify(c.ads.map(p=>[p.id,p.name]));
+ if(jk!==jAdKey){jAdKey=jk;const v=$('jAd').value;$('jAd').innerHTML='<option value="">Реклама: по правилам</option><option value="0">Без рекламы</option>'+c.ads.map(p=>`<option value="${esc(p.id)}">Реклама: ${esc(p.name)}</option>`).join('');$('jAd').value=v;if($('jAd').selectedIndex<0)$('jAd').value=''}
+ const t=c.ad.targets||[],st=c.streamers||[];
+ const gk=JSON.stringify([curAd,t,st.map(s=>[s.channel,s.ad,!!s.banner]),c.ad.enabled,c.ad.has_files]);
+ if(gk!==adTgKey&&document.activeElement!==$('adTgNames')){adTgKey=gk;
+  const cb=(v,n)=>`<label class="switch"><input type="checkbox" data-adtg="${esc(v)}" ${t.includes(v)?'checked':''}> ${esc(n)}</label>`;
+  $('adTgKinds').innerHTML=AD_KINDS.map(([v,n])=>cb(v,n)).join('');
+  const chs=[...new Set([...st.map(s=>s.channel),...t.filter(x=>x.startsWith('s:')).map(x=>x.slice(2))])];
+  $('adTgStr').innerHTML=chs.map(ch=>cb('s:'+ch,ch)).join('');
+  $('adTgNames').value=t.filter(x=>x.startsWith('n:')).map(x=>x.slice(2)).join(', ');
+  const m=[];if(!c.ad.enabled)m.push('⚠ Реклама выключена — в ролики не попадёт.');if(!t.length)m.push('⚠ Не выбрано, где показывать.');if(!c.ad.has_files)m.push('⚠ Не загружен баннер — реклама пропускается.');
+  st.forEach(s=>{if(!t.includes('s:'+s.channel))return;if(s.ad===false)m.push(`⚠ У ${s.channel} в «⚙ ТЗ и баннер» стоит «без рекламы» — это сильнее правила.`);else if(typeof s.ad==='string'&&s.ad!==curAd)m.push(`⚠ У ${s.channel} в «⚙ ТЗ и баннер» выбрана другая реклама.`);else if(s.ad===true&&s.banner)m.push(`⚠ У ${s.channel} стоит «всегда, свой баннер» — это сильнее правила.`)});
+  $('adTgMsg').innerHTML=(m.length?m.map(esc).join('<br>')+'<br>':'')+'Точное сильнее общего: стример или название → вид роликов → везде. Подошло несколько — берётся случайная.'}}
+async function saveTargets(){const t=[...document.querySelectorAll('[data-adtg]')].filter(x=>x.checked).map(x=>x.dataset.adtg);$('adTgNames').value.split(',').map(x=>x.trim()).filter(Boolean).forEach(x=>t.push('n:'+x));await post('/api/ads/'+curAd,{targets:t});load()}
+function openAd(id){curAd=id;edited.forEach(k=>{if(k.startsWith('ad.'))edited.delete(k)});$('adPrevImg').hidden=true;$('adTestVid').hidden=true;$('adMsg').textContent='';adKey='';if(document.activeElement)document.activeElement.blur();render()}
+document.addEventListener('change',e=>{if(e.target.dataset.adtg||e.target.id==='adTgNames')saveTargets()});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.adtab){openAd(b.dataset.adtab);return}
+ if(b.dataset.adnew){$('adNewRow').hidden=!$('adNewRow').hidden;if(!$('adNewRow').hidden)$('adNewName').focus();return}
+ if(b.id==='adNewOk'){const r=await fetch('/api/ads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('adNewName').value})});const j=await r.json();if(!r.ok){$('adMsg').textContent='✕ '+(j.detail||'ошибка');alert(j.detail||'Ошибка');return}$('adNewName').value='';$('adNewRow').hidden=true;await load();openAd(j.id);return}
+ if(b.id==='adDel'){if(!confirm('Удалить рекламу «'+S.config.ad.name+'» вместе с её баннерами?'))return;await post('/api/ads/'+curAd+'/delete');curAd='main';adKey='';load()}});
 function patchOf(path,val){const ks=path.split('.'),o={};let c=o;ks.slice(0,-1).forEach(k=>c=c[k]={});c[ks.at(-1)]=val;return o}
 function kv(el,rows){el.innerHTML=rows.map(([a,b])=>`<span>${esc(a)}</span><span>${esc(b)}</span>`).join('')}
 function render(){
  const c=S.config,cnt=S.counts;
+ if(!c.ads.some(p=>p.id===curAd))curAd='main';c.ad=c.ads.find(p=>p.id===curAd);renderAds(c);
  $('sub').textContent=`Готово ${cnt.ready||0} · в очереди ${cnt.queued||0} · вышло ${cnt.published||0} · нейросеть: ${S.ai?(AIN[S.ai]||S.ai)+(S.keys[S.ai]?'':' (нет ключа!)'):'нет, по громкости'}`;
  $('pStreamers').textContent=(c.streamers||[]).length;
  if(!document.querySelector('.sbrief[open]'))$('streamers').innerHTML=(c.streamers||[]).map((s,i)=>{const r=S.recorders[s.channel]||{};return `<div class="streamer"><div><b>${esc(s.channel)}</b> <a href="${esc(s.url||'https://twitch.tv/'+s.channel)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--mute)">${esc((s.url||'twitch.tv/'+s.channel).replace(/^https?:\/\/(www\.)?/,''))}</a><div class="meta" style="font-size:12px;color:var(--mute)">${esc(r.status||'—')}${r.since&&r.status==='запись'?' с '+esc(r.since):''}${s.brief?' · 📋 по ТЗ':''}${s.banner?' · свой баннер':''}</div></div><button data-del="${i}">Убрать</button></div>`+briefForm(s,i)}).join('')||'<div class="empty">Добавь стримера</div>';
@@ -401,7 +440,6 @@ function render(){
  renderClips();
  $('log').textContent=S.log.join('\n');
  renderJobs();
- if(!adInit){$('jAd').checked=!!c.ad.enabled;adInit=true}
 }
 function renderJobs(){
  const J0=S.jobs||[],ids=new Set(J0.map(j=>j.id)),J=[];  // серии плейлиста — сразу под плейлистом, по порядку
@@ -440,7 +478,7 @@ function renderClips(){
  const key=keyOf(list);if(key===clipKey)return;clipKey=key;
  $('clips').innerHTML=list.length?list.map(x=>`<div class="clip"><video src="/${esc(x.file)}" preload="metadata" controls playsinline></video><div class="b">
   <input value="${esc(x.title)}" data-title="${esc(x.id)}" aria-label="Название" placeholder="Название (впиши)">
-  <div class="meta">${esc(KN[x.kind||'stream'])}: ${esc(x.streamer)}${x.episode?' '+esc(x.episode):''} · ${esc(x.duration)} с${x.mb?' · '+esc(x.mb)+' МБ':''} · ${esc(x.created)} · <b>${esc(ST[x.status]||x.status)}</b>${x.published?' '+esc(x.published):''}</div>
+  <div class="meta">${esc(KN[x.kind||'stream'])}: ${esc(x.streamer)}${x.episode?' '+esc(x.episode):''} · ${esc(x.duration)} с${x.mb?' · '+esc(x.mb)+' МБ':''}${x.ad_name?' · реклама: '+esc(x.ad_name):''} · ${esc(x.created)} · <b>${esc(ST[x.status]||x.status)}</b>${x.published?' '+esc(x.published):''}</div>
   ${x.error?`<div class="err">${esc(x.error)}</div>`:''}
   ${descBox(x)}
   <div class="act"><a class="btn" href="/${esc(x.file)}" download>⬇ Скачать</a><button data-a="publish" data-id="${esc(x.id)}">Опубликовать сейчас</button><button data-a="queue" data-id="${esc(x.id)}">В очередь</button><button data-a="hold" data-id="${esc(x.id)}">Отложить</button><button data-a="delete" data-id="${esc(x.id)}">Удалить</button></div>
@@ -450,8 +488,8 @@ function showPause(){const p=!!(S&&S.paused);$('pauseBar').hidden=!p;$('pauseWhy
 $('pauseBtn').onclick=async()=>{const p=!(S&&S.paused);$('pauseBtn').disabled=true;try{await post('/api/pause',{paused:p});await load()}finally{$('pauseBtn').disabled=false}};
 async function load(){try{S=await (await fetch('/api/status')).json();render();showQ();showPause()}catch(e){$('sub').textContent='Нет связи с фермой — запущена ли программа ContentFarm?'}}
 document.addEventListener('change',async e=>{const t=e.target;
- if(t.dataset.t){await post('/api/settings',patchOf(t.dataset.t,t.checked));load()}
- if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;edited.delete(t.dataset.s);await post('/api/settings',patchOf(t.dataset.s,v));load()}
+ if(t.dataset.t){await saveSet(t.dataset.t,t.checked);load()}
+ if(t.dataset.s){let v=t.type==='number'?Number(t.value):t.value;if(v==='true')v=true;if(v==='false')v=false;edited.delete(t.dataset.s);await saveSet(t.dataset.s,v);load()}
  if(t.dataset.title){await post(`/api/clip/${t.dataset.title}/title`,{title:t.value});load()}
  if(t.dataset.mf){const r=await post(`/api/clip/${t.dataset.id}/meta`,{meta:{[t.dataset.mf]:t.value}});applyClip(t.dataset.id,r.clip)}
  if(t.dataset.about){const r=await post(`/api/clip/${t.dataset.about}/meta`,{about:t.value});applyClip(t.dataset.about,r.clip)}
@@ -475,8 +513,8 @@ $('newCh').addEventListener('keydown',e=>{if(e.key==='Enter')$('addCh').click()}
 $('qAll').onclick=async()=>{const r=await post('/api/queue_all');load()};
 $('acc').onclick=async()=>{const r=await (await fetch('/api/blotato_accounts')).json();$('accOut').hidden=false;$('accOut').textContent=r.error?('Ошибка: '+r.error):r.items.map(a=>`${a.platform||a.type||''}  id=${a.id}  ${a.username||a.fullname||a.name||''}`).join('\n')||'Аккаунтов нет'};
 async function cl(dry){const r=await fetch('/api/cleanup?dry='+dry,{method:'POST'}).then(r=>r.json());$('cleanOut').hidden=false;$('cleanOut').textContent=(dry?'Удалится:\n':'Удалено:\n')+(r.files.join('\n')||'ничего')}
-$('jAdd').onclick=async()=>{$('jErr').textContent='';const r=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:jKind,target:$('jTarget').value,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').checked,playlist:$('jPl').checked,meta:{author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''}})});const j=await r.json();if(!r.ok){$('jErr').textContent=j.detail||'Ошибка';return}$('jTarget').value='';$('jName').value='';$('jAuthor').value='';$('jSeason').value='';load()};
-let Z=null,adInit=false,adKey='';
+$('jAdd').onclick=async()=>{$('jErr').textContent='';const r=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:jKind,target:$('jTarget').value,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').value,playlist:$('jPl').checked,meta:{author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''}})});const j=await r.json();if(!r.ok){$('jErr').textContent=j.detail||'Ошибка';return}$('jTarget').value='';$('jName').value='';$('jAuthor').value='';$('jSeason').value='';load()};
+let Z=null,adKey='';
 async function loadZal(){Z=await (await fetch('/api/zalip_list')).json();
  $('pZal').textContent=`${Z.total} готово · ${Z.own.length} своих`;
  $('zalKinds').textContent='В ролики идут: '+Z.presets.filter(p=>Z.enabled.includes(p.id)).map(p=>p.name).join(', ')+(Z.templates.length?` · шаблонов: ${Z.templates.filter(t=>t.enabled!==false).length}`:'');
@@ -502,7 +540,7 @@ function briefForm(s,i){const sel=(v,o)=>o.map(([k,n])=>`<option value="${k}" ${
   <label class="f">Вид ролика<select data-sf="layout" data-i="${i}">${sel(s.layout||'',[['','как в настройках'],['full','только стрим · размытый фон'],['crop','только стрим · на весь экран'],['split','с залипалкой снизу']])}</select></label>
   <label class="f">Длина от, с<input type="number" min="5" max="120" data-sf="clip_min" data-i="${i}" value="${esc(s.clip_min||'')}" placeholder="как в настройках"></label>
   <label class="f">Длина до, с<input type="number" min="10" max="180" data-sf="clip_max" data-i="${i}" value="${esc(s.clip_max||'')}" placeholder="как в настройках"></label>
-  <label class="f">Реклама<select data-sf="ad" data-i="${i}">${sel(s.ad===true?'true':s.ad===false?'false':'',[['','как в настройках'],['true','всегда, свой баннер'],['false','без рекламы']])}</select></label>
+  <label class="f">Реклама<select data-sf="ad" data-i="${i}">${sel(s.ad===true?'true':s.ad===false?'false':(s.ad||''),[['','по правилам реклам'],['true',s.banner?'всегда, свой баннер':'всегда'],['false','без рекламы'],...S.config.ads.map(p=>[p.id,'всегда: '+esc(p.name)])])}</select></label>
   <label class="f">Ширина баннера, px<input type="number" min="300" max="1080" data-sf="banner_width" data-i="${i}" value="${esc(s.banner_width||'')}" placeholder="860"></label>
   <label class="f">Где баннер<select data-sf="banner_pos" data-i="${i}">${sel(s.banner_pos||'',[['','как в настройках'],['rules','чуть выше центра'],['center','по центру'],['top','сверху'],['bottom','снизу']])}</select></label>
   <label class="f">Свои хэштеги<input data-sf="hashtags" data-i="${i}" value="${esc(s.hashtags||'')}" placeholder="#valorant #валорант"></label>
@@ -515,6 +553,7 @@ document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classL
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.sbs!==undefined){const i=+b.dataset.sbs;const list=JSON.parse(JSON.stringify(S.config.streamers));const s=list[i];
   document.querySelectorAll(`[data-sf][data-i="${i}"]`).forEach(el=>{const k=el.dataset.sf;let v=el.value.trim();
+   if(k==='ad'&&v&&v!=='true'&&v!=='false'){s.ad=v;return}
    if(k==='ad'||k==='bleep'){if(v==='')delete s[k];else s[k]=v==='true';return}
    if(['clip_min','clip_max','banner_width'].includes(k)){if(v==='')delete s[k];else s[k]=+v;return}
    if(v==='')delete s[k];else s[k]=v});
@@ -563,27 +602,27 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
 loadKeys();
 $('cloudSvc').onchange=async()=>{await post('/api/settings',{montage:{cloud_service:$('cloudSvc').value,cloud_model:''}});$('ml_cloud').innerHTML='';$('ks_cloud').dataset.hold='';await loadKeys();load()};
 async function adUpload(f,what){$('adMsg').textContent='Загружаю '+f.name+'…';
- const r=await fetch('/api/ad_upload?what='+what,{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name).replace(/%2E/gi,'.')},body:f});let j={};try{j=await r.json()}catch(_){}
- $('adMsg').textContent=r.ok?(what==='midroll'?'Мидролл загружен':'Баннер загружен'):(j.detail||'Ошибка');showBan();loadAdChecks();if(r.ok){$('adPrevW').value=what==='midroll'?'midroll':'banner';$('adPrev').click()}}
+ const r=await fetch('/api/ad_upload?what='+what+'&ad='+curAd,{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name).replace(/%2E/gi,'.')},body:f});let j={};try{j=await r.json()}catch(_){}
+ $('adMsg').textContent=r.ok?(what==='midroll'?'Мидролл загружен':'Баннер загружен'):(j.detail||'Ошибка');loadAdChecks();load();if(r.ok){$('adPrevW').value=what==='midroll'?'midroll':'banner';$('adPrev').click()}}
 $('adUp').onclick=()=>$('adFile').click();$('adMidUp').onclick=()=>$('adMidFile').click();
 $('adFile').onchange=()=>{const f=$('adFile').files[0];if(f)adUpload(f,'banner');$('adFile').value=''};
 $('adMidFile').onchange=()=>{const f=$('adMidFile').files[0];if(f)adUpload(f,'midroll');$('adMidFile').value=''};
 let adPrevName='';
-function adList(el,what,names){$(el).innerHTML=names.map(n=>`<div class="adit"><img src="/api/ad_thumb?what=${what}&name=${encodeURIComponent(n)}&t=${Date.now()}" alt="" data-adshow="${what}" data-n="${esc(n)}" title="Показать в кадре"><span>${esc(n)}</span><button data-addel="${what}" data-n="${esc(n)}" aria-label="Убрать ${esc(n)}">✕</button></div>`).join('')}
+function adList(el,what,names){$(el).innerHTML=names.map(n=>`<div class="adit"><img src="/api/ad_thumb?ad=${curAd}&what=${what}&name=${encodeURIComponent(n)}&t=${Date.now()}" alt="" data-adshow="${what}" data-n="${esc(n)}" title="Показать в кадре"><span>${esc(n)}</span><button data-addel="${what}" data-n="${esc(n)}" aria-label="Убрать ${esc(n)}">✕</button></div>`).join('')}
 function showBan(){loadAdChecks()}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-addel],[data-adshow]');if(!b)return;
- if(b.dataset.addel){if(!confirm('Убрать '+b.dataset.n+'?'))return;await fetch('/api/ad_delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({what:b.dataset.addel,name:b.dataset.n})});loadAdChecks();return}
+ if(b.dataset.addel){if(!confirm('Убрать '+b.dataset.n+'?'))return;await fetch('/api/ad_delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ad:curAd,what:b.dataset.addel,name:b.dataset.n})});loadAdChecks();load();return}
  $('adPrevW').value=b.dataset.adshow;adPrevName=b.dataset.n;$('adPrev').click();adPrevName=''});
-async function loadAdChecks(){try{const r=await (await fetch('/api/ad_checks?layout='+$('adPrevL').value)).json();
- adList('adBanList','banner',r.banners);adList('adMidList','midroll',r.midrolls);$('adBanTxt').textContent=r.banners.length?'':'Баннера нет — в роликах будет заглушка';
+async function loadAdChecks(){try{const me=curAd,r=await (await fetch('/api/ad_checks?ad='+me+'&layout='+$('adPrevL').value)).json();if(me!==curAd)return;
+ adList('adBanList','banner',r.banners);adList('adMidList','midroll',r.midrolls);$('adBanTxt').textContent=r.banners.length?'':curAd==='main'?'Баннера нет — в роликах будет заглушка':'Баннера пока нет';
  const p=r.plans,lines=[];const fm=(d,x)=>x.midroll?`ролик ${d} с: мидролл на ${x.midroll.at} с (${x.midroll.len} с)`+(x.banner?`, баннер с 30-й секунды`:''):(x.banner?`ролик ${d} с: баннер ${x.banner.from>0?'с '+x.banner.from+' с':'весь ролик'}`:'');
  if(S&&S.config.ad.mode==='midroll')[15,25,40].forEach(d=>{const t=fm(d,p[d]);if(t)lines.push({ok:true,text:t+(p[d].notes.length?' — '+p[d].notes.join('; '):'')})});
  $('adChecks').innerHTML=[...r.checks,...lines].map(c=>`<li class="${c.ok?'ok':'bad'}">${c.ok?'✓':'⚠'} ${esc(c.text)}</li>`).join('')}catch(e){}}
 showBan();
-$('adPrev').onclick=async()=>{$('adMsg').textContent='Собираю кадр…';const im=$('adPrevImg');$('adTestVid').hidden=true;im.onload=()=>{im.hidden=false;$('adMsg').textContent=''};im.onerror=()=>{$('adMsg').textContent='Не получилось собрать кадр (загружен ли файл?)'};im.src='/api/ad_preview?layout='+$('adPrevL').value+'&what='+$('adPrevW').value+'&name='+encodeURIComponent(adPrevName)+'&t='+Date.now()};
+$('adPrev').onclick=async()=>{$('adMsg').textContent='Собираю кадр…';const im=$('adPrevImg');$('adTestVid').hidden=true;im.onload=()=>{im.hidden=false;$('adMsg').textContent=''};im.onerror=()=>{$('adMsg').textContent='Не получилось собрать кадр (загружен ли файл?)'};im.src='/api/ad_preview?ad='+curAd+'&layout='+$('adPrevL').value+'&what='+$('adPrevW').value+'&name='+encodeURIComponent(adPrevName)+'&t='+Date.now()};
 $('adPrevL').onchange=loadAdChecks;
 $('adTest').onclick=async()=>{const b=$('adTest');b.disabled=true;$('adMsg').textContent='Собираю тестовый ролик на 35 секунд — это до минуты…';
- try{const r=await fetch('/api/ad_test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:35,layout:$('adPrevL').value})});const j=await r.json();
+ try{const r=await fetch('/api/ad_test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ad:curAd,seconds:35,layout:$('adPrevL').value})});const j=await r.json();
   if(!r.ok){$('adMsg').textContent='Ошибка: '+(j.detail||'');return}
   const v=$('adTestVid');v.src=j.url+'?'+Date.now();v.hidden=false;$('adPrevImg').hidden=true;
   $('adMsg').textContent=`Готово: ${j.duration} с.`+(j.plan.midroll?` Мидролл на ${j.plan.midroll.at}-й секунде.`:'')+(j.plan.banner?` Баннер ${j.plan.banner.from>0?'с '+j.plan.banner.from+' с исходного ролика':'весь ролик'}.`:'')}
@@ -640,7 +679,7 @@ $('updFile').onchange=async()=>{const f=$('updFile').files[0];if(!f)return;$('up
 // ---------- загрузка видео ----------
 $('upBtn').onclick=()=>$('upFile').click();
 function upOne(f){return new Promise(res=>{const x=new XMLHttpRequest();
- const q=new URLSearchParams({kind:jKind,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').checked?'1':'0',author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''});
+ const q=new URLSearchParams({kind:jKind,name:$('jName').value,layout:$('jLayout').value,ad:$('jAd').value,author:$('jAuthor').value,season:jKind==='series'?$('jSeason').value:''});
  x.open('POST','/api/upload?'+q);x.setRequestHeader('X-Filename',encodeURIComponent(f.name));
  x.upload.onprogress=e=>{if(e.lengthComputable)$('upBar').firstElementChild.style.width=(e.loaded*100/e.total).toFixed(1)+'%';$('upMsg').textContent=`Загружаю ${f.name}: ${(e.loaded/1048576).toFixed(0)} из ${(e.total/1048576).toFixed(0)} МБ`};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}res(x.status===200?null:(j.detail||'ошибка '+x.status))};x.onerror=()=>res('обрыв связи');x.send(f)})}
