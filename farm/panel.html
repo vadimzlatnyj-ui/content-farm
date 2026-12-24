@@ -224,7 +224,7 @@ dialog::backdrop{background:#0009}
       <div class="row"><a href="/api/example" target="_blank"><button>Пример ролика</button></a></div></div>
     <div class="card"><h2>3 Публикация <label class="switch"><input type="checkbox" data-t="publish.enabled"> вкл</label></h2>
       <div class="kv" id="kvPub"></div>
-      <div class="row"><button id="qAll">Все готовые → в очередь</button><button id="acc">Аккаунты Blotato</button></div>
+      <div class="row"><button id="shrAll" hidden></button><button id="qAll">Все готовые → в очередь</button><button id="acc">Аккаунты Blotato</button></div><div class="hint" id="shrMsg"></div>
       <pre id="accOut" hidden></pre></div>
     <div class="card"><h2>4 Очистка <span class="pill" id="pFree"></span></h2>
       <div class="kv" id="kvCl"></div>
@@ -510,6 +510,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.del!==undefined){const list=[...S.config.streamers];list.splice(+b.dataset.del,1);await post('/api/settings',{streamers:list});load()}});
 $('addCh').onclick=async()=>{$('chErr').textContent='';const v=$('newCh').value.trim();if(!v)return;const r=await fetch('/api/streamer_add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:v})});const j=await r.json();if(!r.ok){$('chErr').textContent=j.detail||'Ошибка';return}$('newCh').value='';load()};
 $('newCh').addEventListener('keydown',e=>{if(e.key==='Enter')$('addCh').click()});
+let shT=null;async function shPoll(){clearTimeout(shT);try{const s=await (await fetch('/api/shrink')).json();const b=$('shrAll');
+ b.disabled=s.running;b.hidden=!s.running&&!s.big;b.textContent=s.running?`Ужимаю ролики: ${s.done} из ${s.total}`+(s.msg?` · ${s.msg}`:''):`🗜 Ужать готовые до ${s.mb} МБ (${s.big})`;$('shrMsg').textContent=s.running?'':s.msg;shT=setTimeout(shPoll,s.running?2000:20000)}catch(e){shT=setTimeout(shPoll,20000)}}
+$('shrAll').onclick=async()=>{if(!confirm('Ужать готовые ролики? Файлы заменятся на уменьшенные, вернуть прежние нельзя. Вышедшие ролики не меняются.'))return;await post('/api/shrink');shPoll()};shPoll();
 $('qAll').onclick=async()=>{const r=await post('/api/queue_all');load()};
 $('acc').onclick=async()=>{const r=await (await fetch('/api/blotato_accounts')).json();$('accOut').hidden=false;$('accOut').textContent=r.error?('Ошибка: '+r.error):r.items.map(a=>`${a.platform||a.type||''}  id=${a.id}  ${a.username||a.fullname||a.name||''}`).join('\n')||'Аккаунтов нет'};
 async function cl(dry){const r=await fetch('/api/cleanup?dry='+dry,{method:'POST'}).then(r=>r.json());$('cleanOut').hidden=false;$('cleanOut').textContent=(dry?'Удалится:\n':'Удалено:\n')+(r.files.join('\n')||'ничего')}

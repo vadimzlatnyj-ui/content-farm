@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 
 from . import store
 
@@ -80,3 +81,88 @@ def finish(path, duration, cfg):
     new = shutil.move(path, os.path.join(big, os.path.basename(path)))
     store.log("Монтаж", f"{os.path.basename(path)}: больше {mb:g} МБ, {why} — в папке {os.path.relpath(big, store.ROOT)}")
     return new
+
+
+# ---------- уже готовые ролики ----------
+status = {"running": False, "done": 0, "total": 0, "msg": ""}
+_run = threading.Lock()
+
+
+def _path(c):
+    return os.path.join(store.ROOT, c["file"])
+
+
+def big_clips(cfg=None):
+    """Готовые ролики больше лимита, которые ещё есть смысл ужимать (вышедшие и удалённые не трогаем)."""
+    mb = limit_mb(cfg or store.config())
+    res = []
+    for c in list(store.state()["clips"]) if mb else []:
+        if c.get("status") in ("published", "deleted") or not os.path.isfile(_path(c)):
+            continue
+        if os.path.getsize(_path(c)) <= mb * 1_000_000:
+            continue
+        if f"_Больше_{mb:g}_МБ/" in c["file"] and video_kbps(mb, float(c.get("duration") or 0) or 1) < MIN_K:
+            continue  # уже отложен как слишком длинный
+        res.append(c)
+    return res
+
+
+def _redo(cid, cfg):
+    """Один ролик: 'ok' — ужат, 'big' — в папке больших, 'busy' — открыт в другой программе, '' — уже не нужен."""
+    from . import describe, pipeline
+    c = store.get_clip(cid)
+    if not c or c.get("status") in ("published", "deleted") or not os.path.isfile(_path(c)):
+        return ""
+    old, mb = _path(c), limit_mb(cfg)
+    try:
+        with open(old, "r+b"):
+            pass
+        new = finish(old, pipeline.video_duration(old) or float(c.get("duration") or 30), cfg)
+    except OSError:
+        return "busy"
+    size = os.path.getsize(new)
+    if new != old:
+        txt = describe.txt_path(c)
+        store.update_clip(cid, file=os.path.relpath(new, store.ROOT).replace("\\", "/"))
+        if os.path.exists(txt):
+            shutil.move(txt, os.path.splitext(new)[0] + ".txt")
+    store.update_clip(cid, mb=round(size / 1e6, 1))
+    return "ok" if size <= mb * 1_000_000 else "big"
+
+
+def redo_all():
+    """Ужать все готовые ролики в фоне. Возвращает, сколько их."""
+    cfg = store.config()
+    ids = [c["id"] for c in big_clips(cfg)]
+    if not _run.acquire(blocking=False):
+        raise RuntimeError("уже ужимаю — дождись окончания")
+    status.update(running=True, done=0, total=len(ids), msg="")
+
+    def run():
+        from . import pipeline
+        n = {"ok": 0, "big": 0, "busy": 0, "": 0}
+        try:
+            for i, cid in enumerate(ids):
+                store.wait_if_paused()
+                status["msg"] = "жду, пока освободится нарезка" if pipeline.work_lock.locked() else ""
+                with pipeline.work_lock:  # вместе с нарезкой не запускаем — не хватит памяти
+                    status["msg"] = ""
+                    try:
+                        n[_redo(cid, cfg)] += 1
+                    except Exception as e:  # noqa: BLE001
+                        n["busy"] += 1
+                        store.log("Монтаж", f"не удалось ужать ролик {cid}: {str(e)[:120]}")
+                status["done"] = i + 1
+            msg = f"Ужато роликов: {n['ok']}"
+            if n["big"]:
+                msg += f", в отдельной папке: {n['big']}"
+            if n["busy"]:
+                msg += f", не получилось (открыты или ошибка): {n['busy']} — нажми ещё раз позже"
+            status["msg"] = msg
+            store.log("Монтаж", msg)
+        finally:
+            status["running"] = False
+            _run.release()
+
+    threading.Thread(target=run, daemon=True).start()
+    return len(ids)

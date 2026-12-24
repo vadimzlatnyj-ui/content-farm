@@ -206,6 +206,7 @@ def api_status():
     return {
         "config": {**{k: cfg.get(k) for k in ("streamers", "record", "montage", "ad", "publish", "cleanup", "zalip",
                                               "sources", "describe")},
+                   "montage": {"max_mb": 9, **(cfg.get("montage") or {})},
                    "ads": [{k: v for k, v in p.items() if k not in ("image", "midroll")}
                            | {"has_files": adprofiles.has_files(p)} for p in adprofiles.profiles(cfg)],
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
@@ -1006,6 +1007,21 @@ def zgen_render(data: dict = Body(...)):
     except RuntimeError as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
+
+
+@app.post("/api/shrink")
+def shrink_start():
+    from . import fitsize
+    try:
+        return {"ok": True, "n": fitsize.redo_all()}
+    except RuntimeError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/shrink")
+def shrink_status():
+    from . import fitsize
+    return {**fitsize.status, "big": len(fitsize.big_clips()), "mb": fitsize.limit_mb(store.config())}
 
 
 @app.post("/api/race/start")
