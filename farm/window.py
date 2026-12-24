@@ -114,7 +114,11 @@ def run(url, visible=True):
     if wv:
         try:
             wv.settings["ALLOW_DOWNLOADS"] = True
-            w = wv.create_window(TITLE, url, width=1320, height=900, min_size=(420, 560), hidden=not visible,
+            import ctypes
+            sw, sh = (ctypes.windll.user32.GetSystemMetrics(i) for i in (0, 1))  # маленький экран — окно меньше
+            w = wv.create_window(TITLE, url, width=min(1320, max(700, sw - 60)), height=min(900, max(560, sh - 90)),
+                                 min_size=(420, 560),
+                                 hidden=not visible,
                                  text_select=True, background_color="#0E0C16")
             w.events.closing += _on_closing
             w.events.minimized += lambda: state.update(min=True)
