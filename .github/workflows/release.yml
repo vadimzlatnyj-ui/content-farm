@@ -124,6 +124,21 @@ jobs:
           if (-not $ok) { throw "после замены программа не запустилась сама" }
           "самообновление: ok"
 
+      - name: Проверка сжатия роликов
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "сжатие"
+          New-Item -ItemType Directory -Force "$d/clips/_Больше_9_МБ/тест" | Out-Null
+          Copy-Item config.yaml $d
+          $env:PATH = (Resolve-Path dist/ContentFarm).Path + ";" + $env:PATH
+          $env:FARM_HOME = $d; $env:PYTHONUTF8 = "1"
+          ffmpeg -version | Select-Object -First 1
+          foreach ($n in @(@("a", 20), @("b", 60))) {
+            ffmpeg -v error -y -f lavfi -i "testsrc2=s=1080x1920:r=30:d=$($n[1])" -f lavfi -i "sine=d=$($n[1])" -vf "noise=alls=25:allf=t" -c:v libx264 -preset ultrafast -b:v 9M -pix_fmt yuv420p -c:a aac "$d/clips/_Больше_9_МБ/тест/$($n[0]).mp4"
+          }
+          python build_exe/check_fit.py
+          if ($LASTEXITCODE -ne 0) { throw "сжатие не работает" }
+
       - name: Проверка окна и трея
         shell: pwsh
         run: |

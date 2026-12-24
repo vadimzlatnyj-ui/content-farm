@@ -107,6 +107,10 @@ def main():
         threading.Thread(target=fn, daemon=True).start()
     from farm import winauto
     winauto.start()
+    from farm import fitsize
+    n = fitsize.redo_all(only_folder=True)
+    if n:
+        store.log("Монтаж", f"ужимаю ролики, которые не ужались в прошлый раз: {n}")
     queued = sum(1 for j in store.state()["jobs"] if j["status"] in ("queued", "working"))
     if queued:
         store.log("Ферма", f"продолжаю задания: {queued} в очереди (прерванное начнётся заново)")
