@@ -573,7 +573,7 @@ def _one(opts, k, count):
         os.replace(out, clean)
         try:
             pipeline.make_short(out, clean, 0, o["seconds"], "", None, adprofiles.with_profile(cfg, prof),
-                                layout="crop", ad=True)
+                                layout="crop", ad=True, peak=race.win_t - 1.5)
         finally:
             os.remove(clean)
     seconds = pipeline.video_duration(out) if prof else float(o["seconds"])

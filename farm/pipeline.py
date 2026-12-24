@@ -260,14 +260,14 @@ def ad_settings(cfg, force=False):
 
 
 def make_short(out, top_video, start, duration, title, subs, cfg, layout="split", ad=None, zalip_src=None,
-               bleeps=None, kind=None):
+               bleeps=None, kind=None, peak=None):
     """ad: True/False — реклама в этом ролике; None — как в настройках.
     Реклама ставится по регламенту (ads.plan): баннер, мидролл со стоп-кадром или свой интервал."""
     from . import ads
     ad_cfg = ad_settings(cfg) if ad is None else (ad_settings(cfg, force=True) if ad else None)
     if ad_cfg:  # из папки с несколькими баннерами / мидроллами берём по одному на ролик
         ad_cfg = {**ad_cfg, "image": ads.pick(ad_cfg.get("image")), "midroll": ads.pick(ad_cfg.get("midroll"))}
-    pl = ads.plan(duration, ad_cfg)
+    pl = ads.plan(duration, ad_cfg, peak, subs)
     if ad_cfg and pl["banner"] and not ad_cfg.get("image") and ad_cfg.get("id", "main") not in ("main", "own"):
         pl["banner"] = None  # у своей рекламы нет баннера — заглушку не ставим
     if not cfg["montage"].get("title_on_video", False):
@@ -294,7 +294,16 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
                         bottom_fill=pick_fill(zv, cfg), bleeps=bleeps, top_fit=fit)
     if mid:
         try:
-            ads.insert_midroll(target, out, mid["at"], mid["file"], ad_cfg, layout_full=layout in ("full", "crop"))
+            pts = pl.get("drops") or [mid["at"]]
+            cur = target
+            for i, at in enumerate(reversed(pts)):  # с конца — чтобы секунды остальных вставок не съехали
+                nxt = out if i == len(pts) - 1 else f"{target[:-4]}.{i}.mp4"
+                try:
+                    ads.insert_midroll(cur, nxt, at, mid["file"], ad_cfg, layout_full=layout in ("full", "crop"))
+                finally:
+                    if cur != target and os.path.exists(cur):
+                        os.remove(cur)
+                cur = nxt
         finally:
             if os.path.exists(target):
                 os.remove(target)
@@ -452,6 +461,7 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
         src, s0, total = path, mo["start"], d
         subs, bl = subs_for(mo["start"], mo["end"])
         tz = mo.get("teaser")
+        peak = tz[0] - mo["start"] if tz else (mo["hook"] - mo["start"] if mo.get("hook") else None)
         tmp_hook = None
         if tz:  # хук: самый цепляющий миг — первым, потом момент с начала
             tmp_hook = out[:-4] + ".hook.mp4"
@@ -461,6 +471,7 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
                 ms, mb = subs_for(mo["start"], mo["end"], tl)
                 subs, bl = hs + ms, hb + mb
                 src, s0, total = tmp_hook, 0.0, tl + d
+                peak += tl
             except store.LowMemory:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -472,7 +483,7 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
             try:
                 make_short(out, src, s0, total, mo.get("title", ""), subs,
                            adprofiles.with_profile(cfg, prof) if prof else cfg, layout, bool(prof), bleeps=bl or None,
-                           kind=kind)
+                           kind=kind, peak=peak)
             finally:
                 if tmp_hook and os.path.exists(tmp_hook):
                     os.remove(tmp_hook)

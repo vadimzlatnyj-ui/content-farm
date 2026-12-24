@@ -339,25 +339,25 @@ dialog::backdrop{background:#0009}
         <label class="f" style="display:block">Слова в названии сериала, видео или канала — через запятую<input id="adTgNames" placeholder="Кухня, СеняФедя"></label>
         <div class="hint" id="adTgMsg" style="margin:6px 0 0"></div></fieldset>
       <div class="fields">
-        <label class="f">Формат<select data-s="ad.mode"><option value="banner">Стандартный баннер — весь ролик</option><option value="midroll">Баннер с озвучкой (мидролл, стоп-кадр)</option><option value="slot">Свой интервал (с N-й секунды)</option><option value="constant" hidden>Баннер весь ролик</option></select></label>
+        <label class="f">Формат<select data-s="ad.mode"><option value="banner">Стандартный баннер — весь ролик</option><option value="midroll">Баннер с озвучкой (мидролл, стоп-кадр)</option><option value="drop">«Дроп»: стоп-кадр, баннер с озвучкой по центру</option><option value="slot">Свой интервал (с N-й секунды)</option><option value="constant" hidden>Баннер весь ролик</option></select></label>
         <label class="f" data-adm="midroll">Секунда мидролла<input data-s="ad.midroll_at" placeholder="auto — по регламенту"></label>
         <label class="f" data-adm="midroll">С 30-й секунды<select data-s="ad.banner_after_30"><option value="true">+ стандартный баннер до конца</option><option value="false">без баннера</option></select></label>
         <label class="f" data-adm="slot">С секунды<input type="number" min="0" data-s="ad.start"></label>
         <label class="f" data-adm="slot">Длится, сек<input type="number" min="1" data-s="ad.duration"></label>
         <label class="f" data-adm="slot">Надпись<input data-s="ad.label"></label>
-        <label class="f">Где баннер<select data-s="ad.position"><option value="rules">Как в регламенте (чуть выше центра)</option><option value="center">Ровно по центру кадра</option><option value="top">Сверху</option><option value="bottom">Снизу</option><option value="custom">Своя высота</option></select></label>
+        <label class="f" data-adm="banner midroll slot">Где баннер<select data-s="ad.position"><option value="rules">Как в регламенте (чуть выше центра)</option><option value="center">Ровно по центру кадра</option><option value="top">Сверху</option><option value="bottom">Снизу</option><option value="custom">Своя высота</option></select></label>
         <label class="f">Ширина, px<input type="number" min="200" max="1080" step="10" data-s="ad.width"></label>
         <label class="f" id="adY">Своя высота, px<input type="number" min="0" max="1800" data-s="ad.y"></label>
         <label class="f">Убрать фон у видео<select data-s="ad.chroma"><option value="auto">Сам (по цвету фона)</option><option value="none">Не убирать</option><option value="green">Зелёный (хромакей)</option><option value="blue">Синий</option><option value="black">Чёрный</option><option value="white">Белый</option></select></label>
         <label class="f">Хэштеги рекламы<input data-s="ad.tags" placeholder="#playerok"></label>
         <label class="f" style="grid-column:1/-1">Обязательные строки в описание<textarea data-s="ad.desc_extra" rows="2" style="width:100%;background:var(--bg,#0e0c16);color:inherit;border:1px solid var(--line,#333);border-radius:8px;padding:8px 10px;box-sizing:border-box;font:inherit" placeholder="Ссылка или текст из ТЗ рекламы"></textarea></label>
       </div>
-      <div class="row"><input type="file" id="adFile" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adUp">Добавить баннер…</button><span class="hint" id="adBanTxt" style="margin:0"></span></div>
-      <div class="adlist" id="adBanList"></div>
-      <div class="row" data-adm="midroll"><input type="file" id="adMidFile" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adMidUp">Добавить мидролл (видео со звуком)…</button><span class="hint" id="adMidTxt" style="margin:0">Можно несколько — в каждый ролик берётся случайный.</span></div>
-      <div class="adlist" id="adMidList" data-adm="midroll"></div>
+      <div class="row" data-adm="banner midroll slot"><input type="file" id="adFile" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adUp">Добавить баннер…</button><span class="hint" id="adBanTxt" style="margin:0"></span></div>
+      <div class="adlist" id="adBanList" data-adm="banner midroll slot"></div>
+      <div class="row" data-adm="midroll drop"><input type="file" id="adMidFile" accept=".mp4,.mov,.webm,.mkv,.m4v" hidden><button id="adMidUp">Добавить видео с озвучкой…</button><span class="hint" id="adMidTxt" style="margin:0">Можно несколько — в каждый ролик берётся случайный.</span></div>
+      <div class="adlist" id="adMidList" data-adm="midroll drop"></div>
       <ul class="checks" id="adChecks"></ul>
-      <div class="row"><button id="adPrev">👁 Кадр</button><select id="adPrevW" aria-label="Что показать"><option value="banner">баннер</option><option value="midroll" data-adm="midroll">во время мидролла</option></select><select id="adPrevL" aria-label="Вид для предпросмотра"><option value="split">с залипалкой</option><option value="full">без залипалки</option></select>
+      <div class="row"><button id="adPrev">👁 Кадр</button><select id="adPrevW" aria-label="Что показать"><option value="banner">баннер</option><option value="midroll" data-adm="midroll drop">во время мидролла</option></select><select id="adPrevL" aria-label="Вид для предпросмотра"><option value="split">с залипалкой</option><option value="full">без залипалки</option></select>
         <button id="adTest">▶ Тестовый ролик</button><span class="hint" id="adMsg" style="margin:0"></span></div>
       <div class="adprev"><img id="adPrevImg" alt="Предпросмотр рекламы" hidden><video id="adTestVid" controls playsinline hidden></video></div>
     </div>
@@ -430,8 +430,8 @@ function render(){
  $('pFree').textContent=`свободно ${S.free_gb} ГБ`;$('pFree').className='pill'+(S.free_gb<c.cleanup.min_free_gb?' off':'');
  kv($('kvCl'),[['сырые куски хранятся',c.cleanup.keep_records_hours+' ч'],['вышедшие ролики',c.cleanup.delete_published_after_days+' дн'],['пауза записи при',c.cleanup.min_free_gb+' ГБ']]);
  document.querySelectorAll('[data-t]').forEach(el=>el.checked=!!get(c,el.dataset.t));
- $('adY').hidden=(c.ad.position||'center')!=='custom';
- const am=(c.ad.mode==='constant'?'banner':c.ad.mode)||'banner';document.querySelectorAll('[data-adm]').forEach(el=>el.hidden=el.dataset.adm!==am);
+ $('adY').hidden=(c.ad.position||'center')!=='custom'||c.ad.mode==='drop';
+ const am=(c.ad.mode==='constant'?'banner':c.ad.mode)||'banner';document.querySelectorAll('[data-adm]').forEach(el=>el.hidden=!el.dataset.adm.split(' ').includes(am));if(am==='drop')$('adPrevW').value='midroll';else if(am!=='midroll')$('adPrevW').value='banner';
  const ak=JSON.stringify(c.ad);if(ak!==adKey){adKey=ak;loadAdChecks()}
  document.querySelectorAll('[data-s]').forEach(el=>{if(!edited.has(el.dataset.s)&&document.activeElement!==el){const v=get(c,el.dataset.s);if(v===undefined&&el.tagName==='SELECT')el.selectedIndex=0;else el.value=v??''}});
  const tabs=[['all','Все'],['ready','Готовые'],['queued','В очереди'],['published','Вышли'],['hold','Отложены'],['failed','Ошибки']];
@@ -616,6 +616,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-adde
 async function loadAdChecks(){try{const me=curAd,r=await (await fetch('/api/ad_checks?ad='+me+'&layout='+$('adPrevL').value)).json();if(me!==curAd)return;
  adList('adBanList','banner',r.banners);adList('adMidList','midroll',r.midrolls);$('adBanTxt').textContent=r.banners.length?'':curAd==='main'?'Баннера нет — в роликах будет заглушка':'Баннера пока нет';
  const p=r.plans,lines=[];const fm=(d,x)=>x.midroll?`ролик ${d} с: мидролл на ${x.midroll.at} с (${x.midroll.len} с)`+(x.banner?`, баннер с 30-й секунды`:''):(x.banner?`ролик ${d} с: баннер ${x.banner.from>0?'с '+x.banner.from+' с':'весь ролик'}`:'');
+ if(S&&S.config.ad.mode==='drop')[25,40,120].forEach(d=>{const x=p[d];if(x&&x.drops&&x.drops.length)lines.push({ok:true,text:`ролик ${d} с: вставок ${x.drops.length} — примерно на ${x.drops.join(' и ')} с`})});
  if(S&&S.config.ad.mode==='midroll')[15,25,40].forEach(d=>{const t=fm(d,p[d]);if(t)lines.push({ok:true,text:t+(p[d].notes.length?' — '+p[d].notes.join('; '):'')})});
  $('adChecks').innerHTML=[...r.checks,...lines].map(c=>`<li class="${c.ok?'ok':'bad'}">${c.ok?'✓':'⚠'} ${esc(c.text)}</li>`).join('')}catch(e){}}
 showBan();

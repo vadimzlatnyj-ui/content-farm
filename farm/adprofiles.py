@@ -46,8 +46,10 @@ def with_profile(cfg, p):
 
 def has_files(p):
     from . import ads
+    if p.get("mode") == "drop":
+        return bool(ads.files(p.get("midroll")))
     return p["id"] == "main" or bool(ads.files(p.get("image")) or
-                                     (p.get("mode") == "midroll" and ads.files(p.get("midroll"))))
+                                     (p.get("mode") in ("midroll", "drop") and ads.files(p.get("midroll"))))
 
 
 def score(p, kind, channel="", texts=()):

@@ -640,9 +640,9 @@ def api_ad_checks(layout: str = "split", ad: str = "main"):
            "banners": [os.path.basename(f) for f in ads.files(ad.get("image"))],
            "midrolls": [os.path.basename(f) for f in ads.files(ad.get("midroll"))]}
     plans = {}
-    for d in (15, 25, 40):
+    for d in (15, 25, 40, 120):
         p = ads.plan(d, ad)
-        plans[d] = {"midroll": p["midroll"] and {"at": p["midroll"]["at"], "len": p["midroll"]["len"]},
+        plans[d] = {"drops": p.get("drops"), "midroll": p["midroll"] and {"at": p["midroll"]["at"], "len": p["midroll"]["len"]},
                     "banner": p["banner"], "notes": p["notes"]}
     out["plans"] = plans
     return out

@@ -6,6 +6,9 @@
             проигрывается видео-мидролл со своим звуком (звук ролика на это время замолкает),
             потом ролик продолжается. Если итоговый ролик длиннее 30 с — с 30-й секунды до конца
             добавляется стандартный баннер. Ролики короче 12 с получают стандартный баннер;
+  drop    — «дроп»: стоп-кадр размывается и темнеет, по центру проигрывается баннер с озвучкой, потом
+            ролик продолжается. По одной вставке на каждую минуту, перед развязкой или в середине,
+            не в первые 3 секунды и не в самом конце;
   slot    — свой интервал: баннер с N-й секунды на M секунд (с обратным отсчётом).
 
 Когда ставится мидролл (midroll_at: auto):
@@ -238,7 +241,61 @@ def midroll_at(duration, ad):
     return round(max(1.0, min(at, duration - 3.0)), 2)
 
 
-def plan(duration, ad):
+DROP_W = 840    # шире — справа начинаются кнопки TikTok / Shorts
+DROP_MIN = 9.0  # короче — негде поставить: не в первые 3 секунды и не в конце
+
+
+def drop_points(duration, peak=None, subs=None):
+    """Секунды ролика, где ставить вставки: одна на каждую минуту. peak — развязка (вставка прямо перед ней)."""
+    if duration < DROP_MIN:
+        return []
+    n = max(1, math.ceil((duration - 5) / 60))
+    lo_all, hi_all = 3.5, duration - 4.0
+    seg = duration / n
+    res = []
+    for i in range(n):
+        lo, hi = max(lo_all, i * seg + (0 if i == 0 else 5)), min(hi_all, (i + 1) * seg)
+        at = (i + 0.5) * seg
+        if peak is not None and lo <= peak - 0.3 <= hi and peak >= i * seg + seg * 0.3:
+            at = peak - 0.3
+        # не посреди фразы: сдвигаемся к ближайшей паузе между строками субтитров
+        gaps = [(a + b) / 2 if 0 <= b - a < 0.6 else a + 0.2 if b > a else b
+                for (_, a, _t), (b, _e, _t2) in zip(subs or [], (subs or [])[1:])]
+        near = [g for g in gaps if abs(g - at) <= 2.5 and lo <= g <= hi]
+        if near:
+            at = min(near, key=lambda g: abs(g - at))
+        res.append(round(max(lo, min(at, hi)), 2))
+    return res
+
+
+def drop_place(ad, path):
+    """Баннер «дропа»: (фильтры, x, y, режим наложения). Всегда по центру и не шире безопасной зоны.
+    Чёрный фон убирается по яркости, цветной — хромакеем с подрезкой края, чтобы не было ореола."""
+    an = analyze(path)
+    if an["full"]:
+        bw, bh, crop = W, H, ""
+    else:
+        cw, ch = (an["crop"][2], an["crop"][3]) if an["crop"] else (an["w"], an["h"])
+        bw = max(200, min(DROP_W, int(ad.get("width", DROP_W)))) // 2 * 2
+        bh = int(round(bw * ch / max(1, cw) / 2) * 2)
+        if bh > 1000:  # высокий баннер не должен залезать на подпись снизу
+            bw, bh = int(bw * 1000 / bh) // 2 * 2, 1000
+        crop = "crop={2}:{3}:{0}:{1},".format(*an["crop"]) if an["crop"] else ""
+    x, y = (W - bw) // 2, (H - bh) // 2
+    c = str(ad.get("chroma") or "auto").strip().lower()
+    bg = an["bg"] if c == "auto" else None
+    if c == "black" or (bg and max(bg) < 24):
+        # картинка на чёрном = уже умноженная на прозрачность: края и плавные появления без ореола
+        return (f"{crop}scale={bw}:{bh}:flags=lanczos,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+                "a='st(0,max(r(X,Y),max(g(X,Y),b(X,Y))));if(lt(ld(0),10),0,ld(0))'"), x, y, ":alpha=premultiplied"
+    key = key_filter(ad, path)
+    if "colorkey" not in key:
+        return f"{crop}{key},scale={bw}:{bh}:flags=lanczos", x, y, ""
+    return (f"{crop}{key},split[kc][ka];[ka]alphaextract,erosion,erosion[km];[kc][km]alphamerge,"
+            f"scale={bw}:{bh}:flags=lanczos"), x, y, ""
+
+
+def plan(duration, ad, peak=None, subs=None):
     """Что вставлять в ролик длиной duration. Возвращает словарь:
     banner: {"from": c какой секунды исходного ролика, "to": до какой} или None;
     midroll: {"at": секунда, "file": путь, "len": длина} или None; notes: [пояснения]."""
@@ -250,6 +307,17 @@ def plan(duration, ad):
         a0 = float(ad.get("start", 5))
         return {"banner": {"from": a0, "to": min(duration, a0 + float(ad.get("duration", 5))), "label": True},
                 "midroll": None, "notes": notes}
+    if mode == "drop":
+        mf = ad.get("midroll")
+        mfile = mf if mf and os.path.isfile(str(mf)) else pick(mf)
+        pts = drop_points(duration, peak, subs) if mfile else []
+        if not mfile:
+            notes.append("нет видео баннера с озвучкой — реклама не ставится")
+        elif not pts:
+            notes.append(f"ролик короче {DROP_MIN:.0f} с — реклама не ставится")
+        mlen = (probe(mfile)[2] or 5.0) if pts else 0
+        return {"banner": None, "notes": notes, "drops": pts,
+                "midroll": {"at": pts[0], "file": mfile, "len": round(mlen, 2)} if pts else None}
     if mode == "midroll":
         mf = ad.get("midroll")
         mfile = mf if mf and os.path.isfile(str(mf)) else pick(mf)
@@ -274,7 +342,14 @@ def insert_midroll(src, out, at, midroll, ad, layout_full=False, ffmpeg="ffmpeg"
     затем продолжает ролик. Звук ролика на время мидролла молчит."""
     mw, mh, mlen, m_audio, _ = probe(midroll)
     mlen = mlen or 5.0
-    chain, x, y, bw, bh = place(ad, midroll, layout_full)
+    drop = mode_of(ad) == "drop"
+    fx, over = "", ""
+    if drop:
+        chain, x, y, over = drop_place(ad, midroll)
+        on = f"enable='gte(t,{at - 0.001:.3f})*lt(t,{at + mlen:.3f})'"
+        fx = f",gblur=sigma=14:{on},drawbox=color=black@0.55:t=fill:{on}"
+    else:
+        chain, x, y, _bw, _bh = place(ad, midroll, layout_full)
     src_audio = probe(src)[3]
     codec = probe(midroll)[4]
     dec = ["-c:v", "libvpx-vp9"] if codec == "vp9" else (["-c:v", "libvpx"] if codec == "vp8" else [])
@@ -283,9 +358,9 @@ def insert_midroll(src, out, at, midroll, ad, layout_full=False, ffmpeg="ffmpeg"
         "[0:v]split=2[va][vb]",
         f"[va]trim=end={at:.3f},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={mlen:.3f}[pa]",
         f"[vb]trim=start={at:.3f},setpts=PTS-STARTPTS[pb]",
-        "[pa][pb]concat=n=2:v=1:a=0,fps=30[base]",
+        f"[pa][pb]concat=n=2:v=1:a=0,fps=30{fx}[base]",
         f"[1:v]{chain},setpts=PTS-STARTPTS+{at:.3f}/TB[mv]",
-        f"[base][mv]overlay={x}:{y}:eof_action=pass:enable='between(t,{at:.3f},{at + mlen:.3f})',"
+        f"[base][mv]overlay={x}:{y}:eof_action=pass{over}:enable='between(t,{at:.3f},{at + mlen:.3f})',"
         "format=yuv420p[vout]",
     ]
     if src_audio:
@@ -318,6 +393,20 @@ def checks(ad, layout_full=False):
     if not ad:
         return res
     mode = mode_of(ad)
+    if mode == "drop":
+        mfs = files(ad.get("midroll"))
+        if not mfs:
+            res.append({"ok": False, "text": "Не загружено видео баннера с озвучкой"})
+        for mf in mfs:
+            _w, _h, d, a, _ = probe(mf)
+            bg = analyze(mf)["bg"]
+            res.append({"ok": a, "text": f"{os.path.basename(mf)}: {d:.1f} с, "
+                        + ("со звуком" if a else "БЕЗ звука — нужен файл с озвучкой")
+                        + (", фон убирается сам" if bg and str(ad.get("chroma") or "auto") == "auto" else "")})
+        if mfs:
+            res.append({"ok": True, "text": "Стоп-кадр размывается, баннер — по центру, звук ролика молчит. Одна вставка на "
+                                            "каждую минуту: перед развязкой или в середине, не в первые 3 с и не в конце."})
+        return res
     imgs = files(ad.get("image"))
     for img in imgs:
         sh = content_share(ad, img, layout_full)
