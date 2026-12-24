@@ -49,6 +49,14 @@ def _open_stream(url, quality, info=None):
     from streamlink import Streamlink
     info = info if info is not None else {}
     session = Streamlink()
+    _quiet_segments()
+    # медленный интернет: качаем кусочки параллельно, пробуем дольше и держим запас от прямого эфира
+    for k, v in (("stream-segment-threads", 3), ("stream-segment-attempts", 6), ("stream-segment-timeout", 15.0),
+                 ("hls-live-edge", 6)):
+        try:
+            session.set_option(k, v)
+        except Exception:  # noqa: BLE001  (в другой версии streamlink опции может не быть)
+            pass
     try:  # streamlink 6+: опции плагина (без рекламных вставок)
         from streamlink.options import Options
         _name, plugin_cls, resolved = session.resolve_url(url)
@@ -71,6 +79,31 @@ def _open_stream(url, quality, info=None):
         if q in streams:
             return streams[q].open()
     return streams["best"].open() if "best" in streams else None
+
+
+_lost = {"n": 0, "t": 0.0, "on": False}
+
+
+def _quiet_segments():
+    """Вместо длинных ссылок streamlink — короткая строка в логе, не чаще раза в 5 минут."""
+    import logging
+    if _lost["on"]:
+        return
+    _lost["on"] = True
+
+    class _Seg(logging.Filter):
+        def filter(self, rec):
+            if not rec.getMessage().startswith("Failed to fetch segment"):
+                return True
+            _lost["n"] += 1
+            if time.time() - _lost["t"] > 300:
+                store.log("Запись", f"не успел скачать кусочков эфира: {_lost['n']} (по ~2 с, медленный интернет) — "
+                                    "запись продолжается")
+                _lost.update(n=0, t=time.time())
+            return False
+
+    logging.getLogger("streamlink.stream.hls.hls").addFilter(_Seg())
+    logging.getLogger("streamlink.stream.hls").addFilter(_Seg())
 
 
 def record_once(channel, cfg, url=None):
