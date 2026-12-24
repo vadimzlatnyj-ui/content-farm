@@ -138,6 +138,8 @@ jobs:
           }
           python build_exe/check_fit.py
           if ($LASTEXITCODE -ne 0) { throw "сжатие не работает" }
+          python build_exe/check_sync.py
+          if ($LASTEXITCODE -ne 0) { throw "звук расходится с картинкой" }
 
       - name: Проверка окна и трея
         shell: pwsh
