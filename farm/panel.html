@@ -270,6 +270,7 @@ dialog::backdrop{background:#0009}
         <label class="f">Если нейросеть не отвечает<select data-s="montage.ai_fail"><option value="ask">спросить меня</option><option value="loud">сразу по звуку</option></select></label>
         <label class="f">Кадр стрима<select data-s="montage.stream_fit"><option value="whole">целиком — лицо стримера не обрезается</option><option value="fill">крупнее, края обрезаются</option></select></label>
         <label class="f">Хук в первые 2 секунды<select data-s="montage.hook"><option value="true">да — самый яркий миг первым</option><option value="false">нет, момент с начала</option></select></label>
+        <label class="f">Размер ролика, не больше МБ (0 — не ужимать)<input type="number" min="0" max="500" step="1" data-s="montage.max_mb"></label>
         <label class="f">Название поверх видео<select data-s="montage.title_on_video"><option value="false">нет, только в описании</option><option value="true">да, сверху</option></select></label>
         <label class="f">Шрифт надписей и субтитров<select data-s="font"><option value="Montserrat">Montserrat</option><option value="Russo One">Russo One</option><option value="PT Sans">PT Sans</option></select></label>
         <label class="f">Пропускать заставки, титры, рекламу<select data-s="montage.skip.enabled"><option value="true">да, искать самой</option><option value="false">нет</option></select></label>
@@ -373,7 +374,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ST={ready:'готов',queued:'в очереди',published:'вышел',hold:'отложен',failed:'ошибка',deleted:'удалён'};
 let S=null,tab='all',kindF='all',jKind='video',edited=new Set();
-const KN={stream:'стрим',video:'видео',series:'сериал'};
+const KN={stream:'стрим',video:'видео',series:'сериал',gen:'генератор'};
 const JS={queued:'в очереди',working:'в работе',done:'готово',error:'ошибка',cancelled:'отменено'};
 const get=(o,p)=>p.split('.').reduce((a,k)=>a?.[k],o);
 async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
@@ -439,7 +440,7 @@ function renderClips(){
  const key=keyOf(list);if(key===clipKey)return;clipKey=key;
  $('clips').innerHTML=list.length?list.map(x=>`<div class="clip"><video src="/${esc(x.file)}" preload="metadata" controls playsinline></video><div class="b">
   <input value="${esc(x.title)}" data-title="${esc(x.id)}" aria-label="Название" placeholder="Название (впиши)">
-  <div class="meta">${esc(KN[x.kind||'stream'])}: ${esc(x.streamer)}${x.episode?' '+esc(x.episode):''} · ${esc(x.duration)} с · ${esc(x.created)} · <b>${esc(ST[x.status]||x.status)}</b>${x.published?' '+esc(x.published):''}</div>
+  <div class="meta">${esc(KN[x.kind||'stream'])}: ${esc(x.streamer)}${x.episode?' '+esc(x.episode):''} · ${esc(x.duration)} с${x.mb?' · '+esc(x.mb)+' МБ':''} · ${esc(x.created)} · <b>${esc(ST[x.status]||x.status)}</b>${x.published?' '+esc(x.published):''}</div>
   ${x.error?`<div class="err">${esc(x.error)}</div>`:''}
   ${descBox(x)}
   <div class="act"><a class="btn" href="/${esc(x.file)}" download>⬇ Скачать</a><button data-a="publish" data-id="${esc(x.id)}">Опубликовать сейчас</button><button data-a="queue" data-id="${esc(x.id)}">В очередь</button><button data-a="hold" data-id="${esc(x.id)}">Отложить</button><button data-a="delete" data-id="${esc(x.id)}">Удалить</button></div>

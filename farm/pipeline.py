@@ -479,11 +479,14 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
             if os.path.exists(out):
                 os.remove(out)
             continue
+        from . import fitsize
+        out = fitsize.finish(out, video_duration(out) or total, cfg)
         clip = {
             "id": cid, "streamer": name, "kind": kind, "episode": episode,
             "file": os.path.relpath(out, store.ROOT).replace("\\", "/"),
             "title": mo.get("title") or "", "caption": caption,
             "duration": round(video_duration(out) or d, 1), "source": fname, "start": round(mo["start"], 1),
+            "mb": round(os.path.getsize(out) / 1e6, 1),
             "created": time.strftime("%Y-%m-%d %H:%M"),
             "status": "queued" if cfg["publish"].get("enabled") else "ready",
             "meta": dict(meta), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),

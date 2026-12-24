@@ -565,6 +565,8 @@ def _one(opts, k, count):
 
     race = render(out, o["seconds"], o["levels"], o["scenario"], o["winner"], o["theme"], o["title"],
                   progress=prog, growth_left=o["growth_left"])
+    from . import fitsize
+    out = fitsize.finish(out, o["seconds"], cfg)
     many = words(race.c_count).lower()
     title = f"1 шар против {words(race.c_count, True).lower()} шаров — кто первым пробьёт {o['levels']} уровней?"
     about = (f"Слева и справа одинаковые уровни. С одной стороны {many} шаров с постоянной силой, "
@@ -573,7 +575,7 @@ def _one(opts, k, count):
         "id": cid, "streamer": "Гонка уровней", "kind": "gen", "episode": "",
         "file": os.path.relpath(out, store.ROOT).replace("\\", "/"),
         "title": title, "caption": "", "duration": float(o["seconds"]), "source": "генератор",
-        "start": 0, "created": time.strftime("%Y-%m-%d %H:%M"),
+        "start": 0, "mb": round(os.path.getsize(out) / 1e6, 1), "created": time.strftime("%Y-%m-%d %H:%M"),
         "status": "queued" if cfg["publish"].get("enabled") else "ready",
         "meta": {"video_title": "Гонка уровней"}, "about": about, "ai_tags": [],
     }
