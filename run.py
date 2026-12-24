@@ -1,5 +1,5 @@
 """Контент-ферма. Запуск:
-  ContentFarm.exe  (или python run.py)        — всё сразу: запись, монтаж, публикация, панель (http://localhost:8000)
+  ContentFarm.exe  (или python run.py)        — окно программы: запись, монтаж, публикация
   ContentFarm.exe example                     — собрать пример ролика в clips/example.mp4
   ContentFarm.exe process ФАЙЛ [НИК]          — смонтировать шортсы из куска стрима / любого видео
   ContentFarm.exe video ФАЙЛ|ПАПКА|ССЫЛКА [НАЗВАНИЕ]   — нарезать обычное видео
@@ -8,8 +8,13 @@
 import os
 import sys
 import threading
+import time
 import traceback
-import webbrowser
+
+from farm import winproc
+
+if len(sys.argv) < 2 or sys.argv[1] != "--finish-update":
+    winproc.setup()  # exe без консоли: журнал в data/farm.log, ffmpeg без чёрных окон
 
 if len(sys.argv) >= 4 and sys.argv[1] == "--finish-update":  # новая версия ставит сама себя
     from farm.finish_update import finish
@@ -41,9 +46,8 @@ def main():
     if "--autostart" in sys.argv and not any(j["status"] in ("queued", "working") for j in store.state()["jobs"]):
         return  # запущены Windows, а продолжать нечего — не запускаемся
     if not store.FFMPEG:
-        print("Не найден ffmpeg. Положи ffmpeg.exe рядом с программой или установи: winget install Gyan.FFmpeg")
-        if store.FROZEN:
-            input("Нажми Enter, чтобы закрыть...")
+        winproc.message("Не найден ffmpeg. Распакуй архив программы целиком: ffmpeg.exe должен лежать рядом "
+                        "с ContentFarm.exe.")
         return
     if args and args[0] == "example":
         from farm.example import make_example
@@ -85,6 +89,12 @@ def main():
         return
 
     import uvicorn
+    from farm import remote
+    port = int(os.environ.get("FARM_PORT") or store.config().get("panel_port", 8000))
+    host = os.environ.get("FARM_HOST", "127.0.0.1")
+    server_mode = remote.server_mode()
+    if not server_mode and _already_running(port, "--autostart" not in sys.argv):
+        return  # программа уже работает (в трее) — показали её окно
     from farm import panel, pipeline, publisher, recorder
     _quiet_disconnects()
 
@@ -100,25 +110,48 @@ def main():
     queued = sum(1 for j in store.state()["jobs"] if j["status"] in ("queued", "working"))
     if queued:
         store.log("Ферма", f"продолжаю задания: {queued} в очереди (прерванное начнётся заново)")
-    from farm import remote
-    port = int(os.environ.get("FARM_PORT") or store.config().get("panel_port", 8000))
-    host = os.environ.get("FARM_HOST", "127.0.0.1")
-    if remote.server_mode():  # сервер / Docker: панель слушает все адреса, вход только по паролю
+    if server_mode:  # сервер / Docker: панель слушает все адреса, вход только по паролю
         print(f"\n  Панель: http://<адрес сервера>:{port}  (вход по паролю PANEL_PASSWORD)\n")
         if not remote.password():
             print("  ВНИМАНИЕ: не задан PANEL_PASSWORD — с других устройств войти не получится.\n")
-    else:
-        print(f"\n  Панель: http://localhost:{port}\n  Пока это окно открыто, ферма работает.\n")
-        if (store.config().get("remote") or {}).get("enabled") and remote.password():
-            remote.start_lan(panel.app)
-            for u in remote.lan_urls():
-                print(f"  С телефона (та же сеть Wi‑Fi): {u}")
-        from farm import tray
-        if tray.start(f"http://localhost:{port}"):
-            print("  Ферма в трее (значок у часов): правый клик — панель, пауза, выход.\n")
-        if not os.environ.get("FARM_NO_BROWSER") and "--autostart" not in sys.argv:
-            threading.Timer(2, lambda: webbrowser.open(f"http://localhost:{port}")).start()
-    uvicorn.run(panel.app, host=host, port=port, log_level="warning", log_config=None)
+        uvicorn.run(panel.app, host=host, port=port, log_level="warning", log_config=None)
+        return
+    url = f"http://localhost:{port}"
+    print(f"\n  Панель: {url}\n")
+    if (store.config().get("remote") or {}).get("enabled") and remote.password():
+        remote.start_lan(panel.app)
+        for u in remote.lan_urls():
+            print(f"  С телефона (та же сеть Wi‑Fi): {u}")
+    if os.environ.get("FARM_NO_BROWSER"):  # без окна: проверки и запуск из скриптов
+        uvicorn.run(panel.app, host=host, port=port, log_level="warning", log_config=None)
+        return
+    server = uvicorn.Server(uvicorn.Config(panel.app, host=host, port=port, log_level="warning", log_config=None))
+    th = threading.Thread(target=server.run, daemon=True, name="panel")
+    th.start()
+    while not server.started and th.is_alive():
+        time.sleep(0.1)
+    if not server.started:
+        raise RuntimeError(f"порт {port} занят другой программой — закрой её или поменяй panel_port в config.yaml")
+    from farm import tray, window
+    tray.start()
+    window.run(url, visible="--autostart" not in sys.argv)
+
+
+def _already_running(port, show):
+    """Ферма уже запущена? Второй раз не запускаемся, а показываем окно первой."""
+    import json
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    base = f"http://127.0.0.1:{port}/api/app"
+    try:
+        with opener.open(base, timeout=2) as r:
+            if json.load(r).get("app") != "content-farm":
+                return False
+        if show:
+            opener.open(urllib.request.Request(base + "/show", data=b"{}", method="POST"), timeout=5).close()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 if __name__ == "__main__":
@@ -126,7 +159,6 @@ if __name__ == "__main__":
         try:
             sys.stdout.reconfigure(encoding="utf-8")
             sys.stderr.reconfigure(encoding="utf-8")
-            os.system("title Контент-ферма")  # noqa: S605,S607
         except Exception:  # noqa: BLE001
             pass
     try:
@@ -135,10 +167,6 @@ if __name__ == "__main__":
         pass
     except Exception:  # noqa: BLE001
         traceback.print_exc()
-        try:
-            from farm import tray
-            tray.show_console(True)  # окно могло быть спрятано в трей — покажем ошибку
-        except Exception:  # noqa: BLE001
-            pass
-        if store.FROZEN:
-            input("\nОшибка. Нажми Enter, чтобы закрыть...")
+        winproc.message("Ферма не запустилась:\n\n" + traceback.format_exc().strip().splitlines()[-1][:600]
+                        + "\n\nПодробности — в файле data\\farm.log рядом с программой.")
+        sys.exit(1)

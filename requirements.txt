@@ -11,3 +11,4 @@ tzdata
 yt-dlp>=2024.1
 segno
 pystray>=0.19; sys_platform == "win32"
+pywebview>=6; sys_platform == "win32"

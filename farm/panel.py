@@ -194,6 +194,22 @@ def index():
         return f.read()
 
 
+@app.get("/api/app")
+def api_app(request: Request):
+    from . import window
+    return {"app": "content-farm"} | ({"window": window.state["kind"], "visible": window.state["visible"]}
+                                      if remote.is_local(request) else {})
+
+
+@app.post("/api/app/show")
+def api_app_show(request: Request):
+    from . import window
+    if not remote.is_local(request):
+        raise HTTPException(403)
+    window.show()
+    return {"ok": True}
+
+
 @app.get("/api/status")
 def api_status():
     cfg = store.config()
@@ -211,7 +227,7 @@ def api_status():
                            | {"has_files": adprofiles.has_files(p)} for p in adprofiles.profiles(cfg)],
                    "font": cfg.get("font") or "Montserrat", "keep_awake": cfg.get("keep_awake", True),
                    "resume_after_reboot": cfg.get("resume_after_reboot", True),
-                   "tray": {"enabled": True, "hide_window": True, **(cfg.get("tray") or {})}},
+                   "tray": {"enabled": True, **(cfg.get("tray") or {})}},
         "paused": bool(st.get("paused")),
         "pause_reason": st.get("pause_reason") or "",
         "mem_free_gb": store.mem_free_gb(),

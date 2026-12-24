@@ -137,8 +137,7 @@ cleanup:
   min_free_gb: 10                 # если места меньше — запись ставится на паузу
 
 tray:                     # Windows: значок в трее у часов
-  enabled: true
-  hide_window: true       # прятать окно консоли (показать — из меню значка)
+  enabled: true           # крестик прячет окно в трей; false — крестик выключает ферму
 keep_awake: true          # пока есть задания, Windows не уходит в сон
 resume_after_reboot: true # перезагрузился посреди нарезки — ферма запустится сама и продолжит
 font: Montserrat          # шрифт надписей и субтитров: Montserrat, Russo One или PT Sans —

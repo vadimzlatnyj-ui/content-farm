@@ -1,31 +1,34 @@
-"""Значок в трее Windows: ферма работает в фоне, окно консоли можно спрятать."""
+"""Значок в трее Windows: ферма работает в фоне, когда окно закрыто."""
 import os
 import threading
-import webbrowser
+import time
 
 from . import store
 
-_state = {"icon": None, "shown": True, "url": ""}
+_state = {"icon": None}
 
 
 def supported():
     return os.name == "nt"
 
 
-def _console():
-    import ctypes
-    return ctypes.windll.kernel32.GetConsoleWindow()
+def active():
+    return _state["icon"] is not None
 
 
-def show_console(v):
-    if not supported():
-        return
+def notify(text):
     try:
-        import ctypes
-        h = _console()
-        if h:
-            ctypes.windll.user32.ShowWindow(h, 5 if v else 0)  # SW_SHOW / SW_HIDE
-            _state["shown"] = bool(v)
+        if _state["icon"]:
+            _state["icon"].notify(text, "Контент-ферма")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def stop():
+    try:
+        if _state["icon"]:
+            _state["icon"].visible = False
+            _state["icon"].stop()
     except Exception:  # noqa: BLE001
         pass
 
@@ -43,46 +46,47 @@ def _image():
     return im
 
 
-def _quit(icon, _item=None):
-    store.log("Ферма", "выход из трея")
-    try:
-        icon.visible = False
-        icon.stop()
-    finally:
-        os._exit(0)
-
-
-def start(url):
+def start():
     """Запускает значок в трее (только Windows). Возвращает True, если получилось."""
     if not supported() or not (store.config().get("tray") or {}).get("enabled", True):
         return False
     try:
         import pystray
     except Exception as e:  # noqa: BLE001
-        store.log("Ферма", f"трей недоступен ({e}) — работаю в окне")
+        store.log("Ферма", f"трей недоступен ({e}) — крестик будет выключать программу")
         return False
-    _state["url"] = url
+    from . import window, winproc
 
     def toggle_pause(icon, _item):
         store.set_paused(not store.paused())
-        store.log("Ферма", "пауза (из трея)" if store.paused() else "продолжаю (из трея)")
         icon.icon = _image()
 
+    def open_log(_icon, _item):
+        if os.path.exists(winproc.log_path()):
+            os.startfile(winproc.log_path())  # noqa: S606
+
     menu = pystray.Menu(
-        pystray.MenuItem("Открыть панель", lambda i, _: webbrowser.open(url), default=True),
+        pystray.MenuItem("Открыть", lambda _i, _: window.show(), default=True),
         pystray.MenuItem("Пауза", toggle_pause, checked=lambda _: store.paused()),
-        pystray.MenuItem("Показать окно с логом", lambda i, _: show_console(not _state["shown"]),
-                         checked=lambda _: _state["shown"]),
+        pystray.MenuItem("Журнал работы", open_log),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Выход (остановить ферму)", _quit),
+        pystray.MenuItem("Выключить ферму", lambda _i, _: threading.Thread(target=window.quit_app).start()),
     )
     icon = pystray.Icon("ContentFarm", _image(), "Контент-ферма", menu)
+
+    def run():
+        try:
+            icon.run()
+        except Exception as e:  # noqa: BLE001
+            store.log("Ферма", f"трей не запустился ({str(e)[:100]}) — крестик будет выключать программу")
+        _state["icon"] = None
+
     _state["icon"] = icon
-    threading.Thread(target=icon.run, daemon=True, name="tray").start()
+    threading.Thread(target=run, daemon=True, name="tray").start()
 
     def refresh():  # значок паузы, если её поставили из панели
-        last = None
-        while True:
+        last = store.paused()
+        while _state["icon"] is icon:
             p = store.paused()
             if p != last:
                 last = p
@@ -91,9 +95,7 @@ def start(url):
                     icon.title = "Контент-ферма — пауза" if p else "Контент-ферма"
                 except Exception:  # noqa: BLE001
                     pass
-            threading.Event().wait(3)
+            time.sleep(3)
 
     threading.Thread(target=refresh, daemon=True).start()
-    if (store.config().get("tray") or {}).get("hide_window", True):
-        show_console(False)
     return True

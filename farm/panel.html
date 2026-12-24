@@ -143,11 +143,10 @@ dialog::backdrop{background:#0009}
 
   <div class="card" style="margin-bottom:14px" id="autoCard"><h2>🌙 Работа на ночь</h2>
     <div class="row"><label><input type="checkbox" data-t="resume_after_reboot"> Если компьютер перезагрузится во время нарезки — запустить ферму и продолжить</label></div>
-    <p class="hint" style="margin:0 0 8px">Ферма стоит в автозагрузке Windows, только пока в очереди есть задания. Очередь пуста — с Windows не запускается. Прерванная серия начнётся заново, готовые ролики останутся. Браузер при таком запуске не открывается: панель — по адресу http://localhost:8000.</p>
+    <p class="hint" style="margin:0 0 8px">Ферма стоит в автозагрузке Windows, только пока в очереди есть задания. Очередь пуста — с Windows не запускается. Прерванная серия начнётся заново, готовые ролики останутся. Окно при таком запуске не открывается — ферма сразу в трее.</p>
     <div class="row"><label><input type="checkbox" data-t="keep_awake"> Не давать компьютеру уснуть, пока есть задания</label></div>
-    <div class="row"><label><input type="checkbox" data-t="tray.enabled"> Работать в трее (значок у часов: панель, пауза, выход)</label></div>
-    <div class="row"><label><input type="checkbox" data-t="tray.hide_window"> Прятать чёрное окно с логом (показать — из меню значка)</label></div>
-    <p class="hint" style="margin:0">Настройки трея применятся при следующем запуске фермы. Закрыть ферму — правый клик по значку → «Выход».</p>
+    <div class="row"><label><input type="checkbox" data-t="tray.enabled"> Крестик прячет окно в трей (к часам), а ферма работает дальше</label></div>
+    <p class="hint" style="margin:0">Если снять галочку, крестик будет выключать ферму (со следующего запуска). Выключить из трея: правый клик по значку → «Выключить ферму».</p>
   </div>
   <div class="card" style="margin-bottom:14px" id="updCard"><h2>🔄 Обновление <span class="pill" id="pUpd">…</span></h2>
     <p class="hint" style="margin:0 0 8px" id="updNow"></p>

@@ -13,6 +13,10 @@ on:
         description: "Что нового"
         required: false
         default: ""
+      dry:
+        description: "Только проверить сборку, без выпуска"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -120,7 +124,53 @@ jobs:
           if (-not $ok) { throw "после замены программа не запустилась сама" }
           "самообновление: ok"
 
+      - name: Проверка окна и трея
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "wintest"
+          Copy-Item dist/ContentFarm $dir -Recurse
+          Remove-Item (Join-Path $dir "data") -Recurse -Force -ErrorAction SilentlyContinue
+          $exe = Join-Path $dir "ContentFarm.exe"
+          function App { Invoke-RestMethod http://127.0.0.1:8000/api/app -TimeoutSec 5 }
+          function Fail($m) { Get-Content (Join-Path $dir "data/farm.log") -ErrorAction SilentlyContinue; Get-Process ContentFarm -ErrorAction SilentlyContinue | Stop-Process -Force; throw $m }
+          $p = Start-Process $exe -WorkingDirectory $dir -PassThru
+          $a = $null
+          foreach ($i in 1..40) { Start-Sleep 2; try { $a = App; if ($a.window -ne "none") { break } } catch {} }
+          if (-not $a) { Fail "панель не отвечает" }
+          Start-Sleep 10
+          $a = App; "окно: $($a.window), видно: $($a.visible)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save((Join-Path $env:RUNNER_TEMP "window.png"))
+          if ($a.window -ne "webview" -or -not $a.visible) { Fail "своё окно не открылось" }
+          $con = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id) AND Name='conhost.exe'"
+          if ($con) { "внимание: есть conhost" }
+          $p.Refresh(); "заголовок: $($p.MainWindowTitle)"
+          if (-not $p.CloseMainWindow()) { Fail "окно не нашлось" }
+          Start-Sleep 5
+          if ($p.HasExited) { Fail "крестик выключил программу" }
+          if ((App).visible) { Fail "крестик не спрятал окно" }
+          "крестик: спрятано в трей"
+          $q = Start-Process $exe -WorkingDirectory $dir -PassThru
+          if (-not $q.WaitForExit(60000)) { Fail "второй запуск не завершился" }
+          Start-Sleep 3
+          if (-not (App).visible) { Fail "второй запуск не показал окно" }
+          "второй запуск: показал окно"
+          Get-Content (Join-Path $dir "data/farm.log") | Select-Object -Last 15
+          Get-Process ContentFarm | Stop-Process -Force
+
+      - name: Снимок окна
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window.png
+          if-no-files-found: ignore
+
       - name: Релиз
+        if: ${{ !inputs.dry }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh

@@ -20,7 +20,7 @@ binaries = []
 hiddenimports = collect_submodules("uvicorn") + collect_submodules("farm") + ["tzdata"]
 
 for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "tokenizers", "streamlink", "yt_dlp",
-            "cairo", "tzdata", "certifi", "segno", "PIL", "pystray"):
+            "cairo", "tzdata", "certifi", "segno", "PIL", "pystray", "webview", "clr_loader", "pythonnet"):
     try:
         d, b, h = collect_all(pkg)
     except Exception as e:  # пакет не установлен — пропускаем
@@ -47,7 +47,7 @@ exe = EXE(
     exclude_binaries=True,
     name="ContentFarm",
     icon=os.path.join(SPECPATH, "icon.ico"),
-    console=True,
+    console=False,
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="ContentFarm")
