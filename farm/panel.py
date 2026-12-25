@@ -764,7 +764,7 @@ def api_job(jid: str, action: str):
     if not j:
         raise HTTPException(404)
     if action == "retry":
-        store.update_job(jid, status="queued", stage="в очереди", progress=0, error="", cancel=False, retry_at=0, tries=0)
+        store.update_job(jid, status="queued", stage="в очереди", progress=0, error="", stop=False, retry_at=0, tries=0)
     elif action == "cancel":  # из очереди — убираем, в работе — останавливаем
         _cancel(j)
     elif action == "cancel_playlist":  # все серии/видео этого плейлиста, которые ещё не готовы
@@ -784,15 +784,7 @@ def api_job(jid: str, action: str):
 
 
 def _cancel(j):
-    if j["status"] == "working":
-        store.update_job(j["id"], cancel=True, stage="отменяю…")
-        return 1
-    if j["status"] == "queued":
-        with store._lock:
-            store.state()["jobs"] = [x for x in store.state()["jobs"] if x["id"] != j["id"]]
-            store.save()
-        return 1
-    return 0
+    return int(sources.cancel(j["id"]))
 
 
 @app.get("/api/update")

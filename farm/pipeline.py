@@ -488,9 +488,12 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
             finally:
                 if tmp_hook and os.path.exists(tmp_hook):
                     os.remove(tmp_hook)
-        except store.LowMemory:
-            if os.path.exists(out):
-                os.remove(out)
+        except (store.LowMemory, store.Cancelled):
+            try:
+                if os.path.exists(out):
+                    os.remove(out)
+            except OSError:
+                pass
             raise  # весь файл повторим после паузы — не делаем 0 роликов
         except Exception as e:  # noqa: BLE001
             store.log("Монтаж", f"ошибка сборки: {e}")
@@ -525,42 +528,58 @@ def chunk_ready(path):
 def montage_loop():
     ensure_pool()
     while True:
-        cfg = store.config()
-        if store.paused():
-            status["montage"] = "на паузе"
-            time.sleep(2)
-            continue
-        if not cfg["montage"].get("enabled", True):
-            status["montage"] = "выключено"
-            time.sleep(10)
-            continue
-        status["montage"] = "ищет новые куски"
-        done = set(store.state()["chunks_done"])
-        todo = []
-        for s in cfg.get("streamers", []):
-            for p in sorted(glob.glob(os.path.join(store.RECORDS, s["channel"], "*.ts"))):
-                if os.path.basename(p) not in done and chunk_ready(p):
-                    todo.append((p, s["channel"]))
-        if not todo:
-            from . import sources
-            if sources.run_next(cfg):
-                continue
-            status["montage"] = "ждёт запись или видео"
-            time.sleep(10)
-            continue
-        p, ch = todo[0]
-        status["montage"] = "монтирует"
         try:
-            process_chunk(p, ch, cfg)
-        except store.LowMemory as e:
-            store.low_memory_pause(e)  # кусок не отмечаем — нарежется после «Продолжить»
-            continue
-        except Exception as e:  # noqa: BLE001
-            store.log("Монтаж", f"не получилось обработать {os.path.basename(p)}: {e}")
-        with store._lock:
-            store.state()["chunks_done"].append(os.path.basename(p))
-            store.state()["chunks_done"] = store.state()["chunks_done"][-5000:]
-            store.save()
+            _montage_step()
+        except store.Cancelled:  # отмена пришла в последний миг задания — просто идём дальше
+            status["current"] = ""
+        except Exception as e:  # noqa: BLE001 — обработка не должна останавливаться насовсем
+            store.log("Монтаж", f"сбой обработки ({str(e)[:200]}) — продолжаю через 10 секунд")
+            time.sleep(10)
+
+
+_turn = {"job": True}  # куски стримов и задания из списка — по очереди
+
+
+def _montage_step():
+    cfg = store.config()
+    if store.paused():
+        status["montage"] = "на паузе"
+        time.sleep(2)
+        return
+    if not cfg["montage"].get("enabled", True):
+        status["montage"] = "выключено"
+        time.sleep(10)
+        return
+    status["montage"] = "ищет новые куски"
+    done = set(store.state()["chunks_done"])
+    todo = []
+    for s in cfg.get("streamers", []):
+        for p in sorted(glob.glob(os.path.join(store.RECORDS, s["channel"], "*.ts"))):
+            if os.path.basename(p) not in done and chunk_ready(p):
+                todo.append((p, s["channel"]))
+    from . import sources
+    if not todo or _turn["job"]:  # много записей эфиров не должно навсегда задерживать видео и сериалы
+        _turn["job"] = False
+        if sources.run_next(cfg):
+            return
+    if not todo:
+        status["montage"] = "ждёт запись или видео"
+        time.sleep(10)
+        return
+    _turn["job"] = True
+    p, ch = todo[0]
+    status["montage"] = "монтирует"
+    try:
+        process_chunk(p, ch, cfg)
+    except store.LowMemory as e:
+        store.low_memory_pause(e)  # кусок не отмечаем — нарежется после «Продолжить»
+        return
+    except Exception as e:  # noqa: BLE001
+        store.log("Монтаж", f"не получилось обработать {os.path.basename(p)}: {e}")
+    with store._lock:
+        store.state()["chunks_done"].append(os.path.basename(p))
+        store.state()["chunks_done"] = store.state()["chunks_done"][-5000:]
+        store.save()
 
 
 # ---------- очистка ----------

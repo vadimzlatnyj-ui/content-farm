@@ -3,6 +3,10 @@
 import os
 import subprocess
 import sys
+import threading
+import weakref
+
+_children = {}  # поток → запущенные им процессы
 
 
 def log_path():
@@ -40,19 +44,36 @@ def setup():
         sys.stderr = sys.stderr or f
     if sys.stdin is None:
         sys.stdin = open(os.devnull, encoding="utf-8")  # noqa: SIM115
-    if os.name == "nt" and not getattr(subprocess.Popen, "_farm_hidden", False):
+    if not getattr(subprocess.Popen, "_farm_hidden", False):
         orig = subprocess.Popen.__init__
         new_console, detached, no_window = 0x10, 0x08, 0x08000000
 
         def init(self, *a, **k):
             if len(a) < 14:  # creationflags передают по имени
                 fl = k.get("creationflags", 0) or 0
-                if not fl & (new_console | detached):
+                if os.name == "nt" and not fl & (new_console | detached):
                     k["creationflags"] = fl | no_window
             orig(self, *a, **k)
+            t = threading.get_ident()
+            alive = [r for r in _children.get(t, []) if r() is not None and r().returncode is None]
+            _children[t] = alive + [weakref.ref(self)]
 
         subprocess.Popen.__init__ = init
         subprocess.Popen._farm_hidden = True
+
+
+def kill_children(tid):
+    """Останавливает ffmpeg и других помощников, которых запустил этот поток."""
+    n = 0
+    for r in list(_children.get(tid, [])):
+        p = r()
+        if p is not None and p.returncode is None:
+            try:
+                p.kill()
+                n += 1
+            except OSError:
+                pass
+    return n
 
 
 def message(text, title="Контент-ферма"):

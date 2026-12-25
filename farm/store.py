@@ -310,7 +310,7 @@ def set_paused(v):
 def wait_if_paused(job_id=None):
     """Ждёт, пока сняли паузу. Отмена задания во время паузы — тоже срабатывает."""
     while paused():
-        if job_id and (get_job(job_id) or {}).get("cancel"):
+        if job_id and stopped(job_id):
             raise Cancelled()
         time.sleep(1)
 
@@ -330,12 +330,20 @@ def update_job(jid, **kw):
     with _lock:
         for j in _load()["jobs"]:
             if j["id"] == jid:
-                if j.get("cancel") and j.get("status") == "working" and "status" not in kw and "cancel" not in kw:
+                if j.get("stop") and "stop" not in kw:
+                    if "status" in kw:
+                        return j  # задание уже отменили: итог обработчика не важен
                     raise Cancelled()  # обработчик сообщает о ходе работы — а задание уже отменили
                 j.update(kw)
                 save()
                 return j
     return None
+
+
+def stopped(jid):
+    """Задание отменили или убрали из списка."""
+    j = get_job(jid)
+    return j is None or bool(j.get("stop"))
 
 
 def get_job(jid):

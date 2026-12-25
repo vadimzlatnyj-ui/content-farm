@@ -329,7 +329,7 @@ def download(job, cfg):
     os.makedirs(out_dir, exist_ok=True)
 
     def hook(d):
-        if (store.get_job(job["id"]) or {}).get("cancel"):
+        if store.stopped(job["id"]):
             raise store.Cancelled()
         if store.paused():
             store.update_job(job["id"], stage="на паузе")
@@ -393,10 +393,58 @@ def _ep(im, idx):
     return f"E{int(im.get('episode') or idx):02d}"
 
 
+_now = {"jid": None, "tid": None}  # какое задание сейчас в работе и в каком потоке
+
+
+def recover():
+    """При запуске: прерванные задания — снова в очередь, недоотменённые — отменены."""
+    with store._lock:
+        for j in store.state()["jobs"]:
+            if j["status"] in ("queued", "working") and (j.get("cancel") or j.get("stop")):
+                j.update(status="cancelled", stage="отменено", stop=True)
+            elif j["status"] == "working":
+                j.update(status="queued", stage="в очереди (было прервано)", progress=0)
+            j.pop("cancel", None)
+        store.save()
+
+
+def cancel(jid):
+    """Отменяет сразу: в списке — тут же «отменено», а то, что успело начаться, останавливается."""
+    with store._lock:
+        j = store.get_job(jid)
+        if not j or j["status"] not in ("queued", "working"):
+            return False
+        j.update(status="cancelled", stage="отменено", stop=True, finished=time.strftime("%Y-%m-%d %H:%M"))
+        if not j.get("started") and _now["jid"] != jid:  # ещё не начиналось — просто убираем из списка
+            store.state()["jobs"] = [x for x in store.state()["jobs"] if x["id"] != jid]
+        store.save()
+    store.log("Задания", f"отменено: «{j.get('name') or j.get('url')}» {j.get('episode') or ''}".rstrip())
+    tid = _now["tid"] if _now["jid"] == jid else None
+    if tid:
+        import ctypes
+        from . import winproc
+        # будим обработчик, даже если он ждёт ответа нейросети или ffmpeg
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(tid), ctypes.py_object(store.Cancelled))
+        winproc.kill_children(tid)
+    return True
+
+
 def run_job(job, cfg):
+    _now.update(tid=threading.get_ident(), jid=job["id"])
+    try:
+        _run_job(job, cfg)
+    except store.Cancelled:
+        pass
+    finally:
+        _now.update(jid=None, tid=None)
+        from . import pipeline
+        pipeline.status.update(current="", question=None)
+
+
+def _run_job(job, cfg):
     from . import pipeline
     jid = job["id"]
-    store.update_job(jid, status="working", stage="начинаю", progress=0, error="")
+    store.update_job(jid, status="working", stage="начинаю", progress=0, error="", started=True)
     try:
         if job.get("url") and not job.get("path") and job.get("whole_playlist", True) \
                 and looks_like_playlist(job["url"]):
@@ -440,9 +488,10 @@ def run_job(job, cfg):
         store.update_job(jid, status="queued", stage="ждёт память — нажми «Продолжить»", progress=0)
         store.low_memory_pause(e)
     except store.Cancelled:
-        store.update_job(jid, status="cancelled", stage="отменено", cancel=False)
-        store.log("Задания", f"отменено: «{job.get('name') or job.get('url')}» {job.get('episode') or ''}".rstrip())
+        return
     except Exception as e:  # noqa: BLE001
+        if store.stopped(jid):
+            return
         tries = int(job.get("tries") or 0)
         if job.get("url") and not job.get("path") and blocked_error(e) and tries < RETRY_TIMES:
             # временная блокировка скачивания — задание само повторится позже, остальные идут дальше
@@ -468,9 +517,6 @@ def run_next(cfg):
         return False
     with store._lock:
         # после перезапуска «в работе» = прерванное — запускаем заново
-        for j in store.state()["jobs"]:  # отменили, пока программа была закрыта
-            if j.get("cancel") and j["status"] in ("queued", "working"):
-                j.update(status="cancelled", stage="отменено", cancel=False)
         now = time.time()
         queue = [j for j in store.state()["jobs"] if j["status"] in ("queued", "working") and j["id"] not in _resolving
                  and float(j.get("retry_at") or 0) <= now]

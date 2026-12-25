@@ -290,6 +290,26 @@ def gemini_call(method, url, k, **kw):
     return r
 
 def ask(provider, prompt, cfg=None, max_tokens=2000, timeout=120):
+    """Запрос к нейросети в отдельном потоке: локальная модель может думать минутами,
+    а отмена задания при этом должна срабатывать сразу."""
+    import threading
+    res = {}
+
+    def run():
+        try:
+            res["ok"] = _ask(provider, prompt, cfg, max_tokens, timeout)
+        except BaseException as e:  # noqa: BLE001
+            res["err"] = e
+    th = threading.Thread(target=run, daemon=True, name="ai")
+    th.start()
+    while th.is_alive():
+        th.join(0.3)
+    if "err" in res:
+        raise res["err"]
+    return res["ok"]
+
+
+def _ask(provider, prompt, cfg=None, max_tokens=2000, timeout=120):
     if provider in ("local", "cloud"):
         cfg = cfg or store.config()
         url = _oa_url(provider, cfg)

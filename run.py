@@ -102,6 +102,8 @@ def main():
     from farm import campaigns
     campaigns.apply()
     recorder.start_all()
+    from farm import sources
+    sources.recover()
     from farm import updater
     for fn in (pipeline.montage_loop, publisher.loop, pipeline.cleanup_loop, updater.loop):
         threading.Thread(target=fn, daemon=True).start()
