@@ -364,7 +364,11 @@ def download(job, cfg):
         except store.Cancelled:
             raise
         except Exception as e:  # noqa: BLE001
-            if not blocked_error(e) or n == len(YT_CLIENTS) - 1:
+            drm = "drm" in str(e).lower()
+            if drm and n == len(YT_CLIENTS) - 1:
+                raise RuntimeError("YouTube отдаёт это видео только с защитой от копирования (DRM) — скачать его нельзя. "
+                                   "Найди эту серию или сезон у другого канала или добавь свой файл.") from e
+            if not (blocked_error(e) or drm) or n == len(YT_CLIENTS) - 1:
                 raise
             store.log("Задания", f"YouTube не отдал видео ({str(e)[:80]}) — пробую по-другому ({n + 2} из {len(YT_CLIENTS)})")
             time.sleep(3)

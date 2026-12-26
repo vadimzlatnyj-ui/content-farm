@@ -1,5 +1,6 @@
 """Монтаж: берёт готовые куски стрима, находит моменты и собирает шортсы."""
 import glob
+import math
 import os
 import random
 import re
@@ -434,91 +435,129 @@ def _process_file(path, kind, name, cfg, episode, caption, job_id, layout_overri
     cands = adprofiles.candidates(cfg, "stream" if s else kind, name, meta, s, ad)
     if cands:
         store.log("Монтаж", f"{name}: реклама — " + ", ".join(p["name"] for p in cands))
+    job_kind = kind
     if s and kind == "video":  # VOD или клип стримера — это стрим: описание со стримером и ссылкой на канал
         kind = "stream"
-    moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress,
-                                                       source_url=meta.get("source_url", ""), **kw)
     made = 0
     group = safe_name(name)
-    for k, mo in enumerate(moments):
-        progress("собираю ролики", k / max(1, len(moments)))
-        cid = time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:4]
-        out_dir = os.path.join(store.CLIPS, group)
-        os.makedirs(out_dir, exist_ok=True)
-        from . import clipname
-        out = clipname.path_for(out_dir, mo.get("title"), kind, name)
-        d = mo["end"] - mo["start"]
-        want_subs = cfg["montage"].get("subtitles", True)
-        bleep_on = cfg["montage"].get("bleep")
-        from . import bleep
+    parts = long_parts(path) if job_kind != "stream" else [None]
+    first, have = 0, []
+    if len(parts) > 1:  # сезон или марафон одним файлом: режем по частям, ролики появляются по ходу
+        was = (store.get_job(job_id) or {}).get("part_done") if job_id else None
+        first = was if was is not None and was < len(parts) else 0
+        if was is not None:  # часть прервали на середине — её готовые ролики второй раз не делаем
+            have = [float(c.get("start") or 0) for c in store.state()["clips"] if c.get("source") == fname]
+        store.log("Монтаж", f"{name}: длинное видео ({parts[-1][1] / 3600:.1f} ч) — режу частями по полчаса, их {len(parts)}"
+                  + (f"; продолжаю с {first + 1}-й" if first else ""))
+        if kw.get("max_total"):  # ограничение «с одного видео» считаем на каждые 2 часа
+            kw["max_total"] = max(1, math.ceil(kw["max_total"] / 4))
+    base_progress = progress
+    for pi in range(first, len(parts)):
+        part = parts[pi]
+        if part:
+            def progress(stage, frac, pi=pi):
+                base_progress(f"часть {pi + 1} из {len(parts)}: {stage}", (pi + min(1.0, frac)) / len(parts))
+            if job_id:
+                store.update_job(job_id, part_done=pi)
+        moments, transcript, dur = highlights.find_moments(path, cfg, name, kind, progress=progress, span=part,
+                                                           part_n=(pi, len(parts)),
+                                                           source_url=meta.get("source_url", ""), **kw)
+        if have and pi == first:
+            moments = [mo for mo in moments if all(abs(mo["start"] - h) > 10 for h in have)]
+        for k, mo in enumerate(moments):
+            progress("собираю ролики", k / max(1, len(moments)))
+            cid = time.strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:4]
+            out_dir = os.path.join(store.CLIPS, group)
+            os.makedirs(out_dir, exist_ok=True)
+            from . import clipname
+            out = clipname.path_for(out_dir, mo.get("title"), kind, name)
+            d = mo["end"] - mo["start"]
+            want_subs = cfg["montage"].get("subtitles", True)
+            bleep_on = cfg["montage"].get("bleep")
+            from . import bleep
 
-        def subs_for(a, b, shift=0.0):
-            ss = highlights.subtitle_lines(transcript, a, b) if want_subs else []
-            if ss and bleep_on:
-                ss = bleep.mask_subs(ss)
-            bb = bleep.intervals(transcript, a, b) if bleep_on else []
-            return [(x + shift, y + shift, t) for x, y, t in ss], [(x + shift, y + shift) for x, y in bb]
+            def subs_for(a, b, shift=0.0):
+                ss = highlights.subtitle_lines(transcript, a, b) if want_subs else []
+                if ss and bleep_on:
+                    ss = bleep.mask_subs(ss)
+                bb = bleep.intervals(transcript, a, b) if bleep_on else []
+                return [(x + shift, y + shift, t) for x, y, t in ss], [(x + shift, y + shift) for x, y in bb]
 
-        src, s0, total = path, mo["start"], d
-        subs, bl = subs_for(mo["start"], mo["end"])
-        tz = mo.get("teaser")
-        peak = tz[0] - mo["start"] if tz else (mo["hook"] - mo["start"] if mo.get("hook") else None)
-        tmp_hook = None
-        if tz:  # хук: самый цепляющий миг — первым, потом момент с начала
-            tmp_hook = out[:-4] + ".hook.mp4"
+            src, s0, total = path, mo["start"], d
+            subs, bl = subs_for(mo["start"], mo["end"])
+            tz = mo.get("teaser")
+            peak = tz[0] - mo["start"] if tz else (mo["hook"] - mo["start"] if mo.get("hook") else None)
+            tmp_hook = None
+            if tz:  # хук: самый цепляющий миг — первым, потом момент с начала
+                tmp_hook = out[:-4] + ".hook.mp4"
+                try:
+                    tl = compose.precut_teaser(path, tmp_hook, tz, mo["start"], d)
+                    hs, hb = subs_for(tz[0], tz[1])
+                    ms, mb = subs_for(mo["start"], mo["end"], tl)
+                    subs, bl = hs + ms, hb + mb
+                    src, s0, total = tmp_hook, 0.0, tl + d
+                    peak += tl
+                except store.LowMemory:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    store.log("Монтаж", f"хук не получился ({str(e)[:80]}) — ролик без него")
+                    tmp_hook = None
+            subs = subs if want_subs else None
+            prof = adprofiles.pick(cands)
             try:
-                tl = compose.precut_teaser(path, tmp_hook, tz, mo["start"], d)
-                hs, hb = subs_for(tz[0], tz[1])
-                ms, mb = subs_for(mo["start"], mo["end"], tl)
-                subs, bl = hs + ms, hb + mb
-                src, s0, total = tmp_hook, 0.0, tl + d
-                peak += tl
-            except store.LowMemory:
-                raise
+                try:
+                    make_short(out, src, s0, total, mo.get("title", ""), subs,
+                               adprofiles.with_profile(cfg, prof) if prof else cfg, layout, bool(prof), bleeps=bl or None,
+                               kind=kind, peak=peak)
+                finally:
+                    if tmp_hook and os.path.exists(tmp_hook):
+                        os.remove(tmp_hook)
+            except (store.LowMemory, store.Cancelled):
+                try:
+                    if os.path.exists(out):
+                        os.remove(out)
+                except OSError:
+                    pass
+                raise  # весь файл повторим после паузы — не делаем 0 роликов
             except Exception as e:  # noqa: BLE001
-                store.log("Монтаж", f"хук не получился ({str(e)[:80]}) — ролик без него")
-                tmp_hook = None
-        subs = subs if want_subs else None
-        prof = adprofiles.pick(cands)
-        try:
-            try:
-                make_short(out, src, s0, total, mo.get("title", ""), subs,
-                           adprofiles.with_profile(cfg, prof) if prof else cfg, layout, bool(prof), bleeps=bl or None,
-                           kind=kind, peak=peak)
-            finally:
-                if tmp_hook and os.path.exists(tmp_hook):
-                    os.remove(tmp_hook)
-        except (store.LowMemory, store.Cancelled):
-            try:
+                store.log("Монтаж", f"ошибка сборки: {e}")
                 if os.path.exists(out):
                     os.remove(out)
-            except OSError:
-                pass
-            raise  # весь файл повторим после паузы — не делаем 0 роликов
-        except Exception as e:  # noqa: BLE001
-            store.log("Монтаж", f"ошибка сборки: {e}")
-            if os.path.exists(out):
-                os.remove(out)
-            continue
-        from . import fitsize
-        out = fitsize.finish(out, video_duration(out) or total, cfg)
-        clip = {
-            "id": cid, "streamer": name, "kind": kind, "episode": episode,
-            "file": os.path.relpath(out, store.ROOT).replace("\\", "/"),
-            "title": mo.get("title") or "", "caption": caption,
-            "duration": round(video_duration(out) or d, 1), "source": fname, "start": round(mo["start"], 1),
-            "mb": round(os.path.getsize(out) / 1e6, 1),
-            "created": time.strftime("%Y-%m-%d %H:%M"),
-            "status": "queued" if cfg["publish"].get("enabled") else "ready",
-            "ad_name": prof["name"] if prof else "",
-            "meta": adprofiles.apply_meta(meta, prof), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),
-        }
-        describe.refresh(clip, cfg)
-        store.add_clip(clip)
-        made += 1
+                continue
+            from . import fitsize
+            out = fitsize.finish(out, video_duration(out) or total, cfg)
+            clip = {
+                "id": cid, "streamer": name, "kind": kind, "episode": episode,
+                "file": os.path.relpath(out, store.ROOT).replace("\\", "/"),
+                "title": mo.get("title") or "", "caption": caption,
+                "duration": round(video_duration(out) or d, 1), "source": fname, "start": round(mo["start"], 1),
+                "mb": round(os.path.getsize(out) / 1e6, 1),
+                "created": time.strftime("%Y-%m-%d %H:%M"),
+                "status": "queued" if cfg["publish"].get("enabled") else "ready",
+                "ad_name": prof["name"] if prof else "",
+                "meta": adprofiles.apply_meta(meta, prof), "about": mo.get("about", ""), "ai_tags": mo.get("tags", []),
+            }
+            describe.refresh(clip, cfg)
+            store.add_clip(clip)
+            made += 1
+    if job_id and len(parts) > 1:
+        store.update_job(job_id, part_done=None)
     store.log("Монтаж", f"{name}: из {fname} собрано роликов: {made}")
     status["current"] = ""
     return made
+
+
+PART = 1800       # длинные видео режем частями по полчаса
+LONG = 2 * 3600   # длиннее — «длинное»
+
+
+def long_parts(path):
+    """[(с, по)] для видео длиннее двух часов, иначе [None] — целиком."""
+    d = video_duration(path) or 0
+    if d < LONG:
+        return [None]
+    n = max(1, round(d / PART))
+    return [(d * i / n, d * (i + 1) / n) for i in range(n)]
 
 
 def chunk_ready(path):

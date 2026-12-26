@@ -206,6 +206,48 @@ def repeated_ranges(video, wav, dur, series, episode=""):
     return out
 
 
+_part_fp = {}  # отпечаток соседней части — чтобы не считать дважды
+
+
+def find_part(video, wav, dur, kind, cfg, part, part_n, source_url=""):
+    """Заставки и титры внутри одной части длинного видео (сезон одним файлом): звук, который
+    повторяется и в соседней части. → [(t0, t1)] от начала части."""
+    sk = (cfg.get("montage", {}) or {}).get("skip", {}) or {}
+    if not sk.get("enabled", True):
+        return []
+    p0, p1 = part
+    i, n = part_n
+    out = []
+    a, z = float(sk.get(f"{kind}_start", 0) or 0), float(sk.get(f"{kind}_end", 0) or 0)
+    if i == 0 and a > 0:
+        out.append((0, a, "отступ с начала"))
+    if i == n - 1 and z > 0:
+        out.append((dur - z, dur, "отступ с конца"))
+    if source_url and sk.get("sponsorblock", True):
+        out += [(x - p0, y - p0, "SponsorBlock") for x, y in sponsorblock(source_url) if y > p0 and x < p1]
+    if sk.get("repeats", True) and n > 1:
+        try:
+            me = _fingerprint(_read_wav(wav))
+            near = _part_fp.get((video, i - 1))
+            if near is None:
+                j = i + 1 if i + 1 < n else i - 1
+                other = _audio_part(video, start=p0 + (j - i) * (p1 - p0) if j > i else max(0.0, p0 - 1800),
+                                    length=min(1800, p1 - p0))
+                near = _fingerprint(other) if other is not None else np.zeros((0, 31), dtype=bool)
+            out += [(s * HOP, e * HOP + 0.4, "заставка/титры") for s, e in _matches(me, near)]
+            _part_fp.clear()
+            _part_fp[(video, i)] = me
+        except store.Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001
+            store.log("Монтаж", f"поиск заставки не сработал ({str(e)[:80]})")
+    zones = merge([(x, y) for x, y, _ in out], dur)
+    if zones:
+        store.log("Монтаж", f"часть {i + 1}: пропускаю " + ", ".join(f"{_fmt(p0 + x)}–{_fmt(p0 + y)}" for x, y in zones[:6])
+                  + f" ({', '.join(sorted({r for _, _, r in out}))})")
+    return zones
+
+
 # ---------- SponsorBlock ----------
 def _youtube_id(url):
     m = re.search(r"(?:v=|youtu\.be/|shorts/|live/)([\w-]{11})", str(url or ""))

@@ -22,8 +22,9 @@ def reset_whisper():
     _whisper = None
 
 
-def extract_wav(video, path):
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", video, "-vn", "-ac", "1", "-ar", "16000", path], check=True)
+def extract_wav(video, path, part=None):
+    cut = ["-ss", f"{part[0]:.3f}", "-t", f"{part[1] - part[0]:.3f}"] if part else []
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *cut, "-i", video, "-vn", "-ac", "1", "-ar", "16000", path], check=True)
 
 
 def transcribe(wav_path, cfg, progress=None, total=None):
@@ -45,14 +46,16 @@ def transcribe(wav_path, cfg, progress=None, total=None):
                 _whisper = _load_whisper(m, cpu=attempt > 0, mirror=attempt == 2)
             # звук отдаём готовым массивом (wav 16 кГц моно уже сделан ffmpeg) — без PyAV внутри faster-whisper,
             # у которого новые версии ломают чтение файлов (ошибка «metadata_errors»)
-            segs, _ = _whisper.transcribe(_wav_array(wav_path), language=lang, vad_filter=True,
-                                          word_timestamps=True)
+            # длинный звук — кусками: целиком несколько часов не помещаются в память
             out = []
-            for s in segs:
-                words = [(w.start, w.end, w.word.strip()) for w in (s.words or [])]
-                out.append((s.start, s.end, s.text.strip(), words))
-                if progress and total:
-                    progress(min(1.0, s.end / total))
+            for t0, t1 in _audio_pieces(wav_path):
+                segs, _ = _whisper.transcribe(_wav_array(wav_path, t0, t1), language=lang, vad_filter=True,
+                                              word_timestamps=True)
+                for s in segs:
+                    words = [(w.start + t0, w.end + t0, w.word.strip()) for w in (s.words or [])]
+                    out.append((s.start + t0, s.end + t0, s.text.strip(), words))
+                    if progress and total:
+                        progress(min(1.0, (s.end + t0) / total))
             if not out:
                 store.log("Монтаж", "речь не найдена (в видео нет слов?) — ролик без субтитров")
             if _whisper_dev == "cuda":  # освобождаем видеопамять — она нужна локальной нейросети (LM Studio)
@@ -93,11 +96,33 @@ def transcribe(wav_path, cfg, progress=None, total=None):
     return []
 
 
-def _wav_array(path):
-    """WAV → float32 16 кГц моно для Whisper."""
+PIECE = 1200  # распознаём речь кусками примерно по 20 минут
+
+
+def _audio_pieces(path):
+    """[(с, по)] — куски звука; режем в самом тихом месте рядом с границей, чтобы не попасть на слово."""
+    with wave.open(path) as w:
+        sr = w.getframerate()
+        dur = w.getnframes() / sr
+        cuts, t = [0.0], 0.0
+        while dur - t > PIECE * 1.25:
+            a = t + PIECE - 20
+            w.setpos(int(a * sr))
+            x = np.frombuffer(w.readframes(20 * sr), dtype=np.int16).astype(np.float32)
+            n = sr * w.getnchannels() // 4  # по четверть секунды
+            x = x[:len(x) // n * n].reshape(-1, n)
+            t = a + (int(np.argmin((x ** 2).mean(axis=1))) + 0.5) / 4
+            cuts.append(t)
+    return list(zip(cuts, cuts[1:] + [dur]))
+
+
+def _wav_array(path, t0=0.0, t1=None):
+    """WAV (или его кусок) → float32 16 кГц моно для Whisper."""
     with wave.open(path) as w:
         sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
-        raw = w.readframes(w.getnframes())
+        a, b = int(t0 * sr), w.getnframes() if t1 is None else min(w.getnframes(), int(t1 * sr))
+        w.setpos(a)
+        raw = w.readframes(max(0, b - a))
     if sw != 2:
         raise RuntimeError(f"неожиданный WAV: {sw * 8} бит")
     a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
@@ -149,14 +174,17 @@ def _cuda_count():
 
 def loudness(wav_path):
     """Громкость по секундам (дБ)."""
+    out = []
     with wave.open(wav_path) as w:
         sr = w.getframerate()
-        a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
-    n = len(a) // sr
-    if n == 0:
-        return np.zeros(0)
-    a = a[: n * sr].reshape(n, sr)
-    return 20 * np.log10(np.sqrt((a ** 2).mean(axis=1)) + 1e-6)
+        while True:  # по 5 минут: длинное видео целиком в память не помещается
+            a = np.frombuffer(w.readframes(300 * sr), dtype=np.int16).astype(np.float32) / 32768
+            n = len(a) // sr
+            if n == 0:
+                break
+            a = a[: n * sr].reshape(n, sr)
+            out.append(20 * np.log10(np.sqrt((a ** 2).mean(axis=1)) + 1e-6))
+    return np.concatenate(out) if out else np.zeros(0)
 
 
 def pick_by_loudness(db, count, lmin, lmax, blocked=None, speech=None):
@@ -350,7 +378,7 @@ def parse_moments_json(text):
                 v, _ = dec.raw_decode(chunk)
             except ValueError:
                 continue
-            if good(v):
+            if good(v) and (v or found is None):  # пустой "tags": [] внутри момента — не ответ «моментов нет»
                 found = v
             break
     if found is not None:
@@ -687,8 +715,10 @@ def _hook_phrase(words, h, s, e):
 
 
 def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_total=0, episode="",
-                 progress=None, source_url=""):
+                 progress=None, source_url="", span=None, part_n=(0, 1)):
     """Возвращает (moments, transcript, duration).
+    span=(с, по) — искать только в этой части длинного видео (part_n — номер и сколько всего);
+    время в ответе — всё равно от начала видео.
 
     Стрим: один кусок, count моментов. Видео и сериалы: файл делится на окна по window секунд,
     в каждом ищется до count моментов, всего не больше max_total (0 — без ограничения).
@@ -700,7 +730,7 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
     wav = os.path.join(tmp, "a.wav")
     if progress:
         progress("извлекаю звук", 0)
-    extract_wav(video, wav)
+    extract_wav(video, wav, span)
     db = loudness(wav)
     dur = float(len(db))
     from . import ai
@@ -712,7 +742,10 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
     transcript = skipzones.clean_transcript(transcript)
     if progress:
         progress("ищу заставку и титры", 0)
-    zones = skipzones.find(video, wav, transcript, dur, kind, cfg, name, episode, source_url)
+    if span:
+        zones = skipzones.find_part(video, wav, dur, kind, cfg, span, part_n, source_url)
+    else:
+        zones = skipzones.find(video, wav, transcript, dur, kind, cfg, name, episode, source_url)
     blocked = np.zeros(len(db), bool)
     speech = np.zeros(len(db), bool)
     for s0, s1, _, _ in transcript:
@@ -818,4 +851,13 @@ def find_moments(video, cfg, name, kind="stream", count=None, window=None, max_t
         os.rmdir(tmp)
     except OSError:
         pass
+    if span:  # из времени части — во время всего видео
+        o = span[0]
+        for mo in moments:
+            for k in ("start", "end", "hook"):
+                if mo.get(k) is not None:
+                    mo[k] += o
+            if mo.get("teaser"):
+                mo["teaser"] = [x + o for x in mo["teaser"]]
+        transcript = [(s + o, e + o, t, [(a + o, b + o, w) for a, b, w in ws]) for s, e, t, ws in transcript]
     return moments, transcript, dur
