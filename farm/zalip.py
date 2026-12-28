@@ -2100,43 +2100,44 @@ class Sweeper(Crusher):
 class StarIris(Sweeper):
     ID = "star"
     NAME = "Звезда Давида"
-    DESC = ("Два переплетённых треугольника сжимаются к центру и сгоняют шарики в кучу. Сжало до конца — "
-            "вспышка, и каждый шарик превращается в несколько новых. Круг забит — стенки лопаются")
+    DESC = ("Шесть лучей закреплены на круге и складываются в шестиконечную звезду. Потом они закручиваются "
+            "внутрь и сжимают шарики: вспышка — и каждый превращается в несколько новых")
     PARAMS = [
-        P("arena", "Размер круга", "int", 285, 180, 295, 5),
-        P("period", "Одно сжатие, с", "float", 2.7, 1.2, 8, 0.1),
-        P("spin", "Поворот звезды за сжатие, °", "int", 60, 0, 180, 5),
-        P("thick", "Толщина звезды", "float", 10, 4, 20, 0.5),
+        P("arena", "Размер круга", "int", 280, 180, 290, 5),
+        P("period", "Одно закручивание, с", "float", 2.8, 1.2, 8, 0.1),
+        P("thick", "Толщина лучей", "float", 10, 4, 20, 0.5),
         P("mult", "Новых шариков из одного", "int", 6, 2, 10),
         P("max", "Максимум шариков", "int", 460, 30, 700, 10),
         P("ball", "Размер шарика", "float", 7.5, 4, 14, 0.5),
-        P("speed", "Скорость шариков", "int", 110, 20, 500, 10),
+        P("speed", "Скорость шариков", "int", 120, 20, 500, 10),
         P("boom", "Взрыв, когда круг забит", "bool", True),
         P("fill", "За сколько секунд круг заполнится", "int", 35, 10, 120, 1),
     ]
     ball_rgb = Crusher.ball_rgb
-    HMAX = 0.74  # полностью раскрытая звезда: лучи уходят за круг, внутри почти всё
+    OPEN = math.pi / 6  # угол луча к радиусу, при котором шесть лучей дают ровную звезду
 
     def reset(self):
         self.flashes = []
         self.t0 = self.last = self.t
         self.boomed = None
-        self.rot = 0.0
         self.dirn = self.rng.choice((-1, 1))
-        self.h = self.HMAX * self.p["arena"] * self.k
-        self.vh = 0.0
+        self.phi, self.dphi = self.OPEN, 0.0
         self.solid, self.ph, self.glow = True, 0.0, 0.0
-        b = self.new_ball(x=self.C[0] - 80 * self.k, y=self.C[1] + 30 * self.k, c=0)
+        b = self.new_ball(x=self.C[0] - 60 * self.k, y=self.C[1] + 30 * self.k, c=0)
         b["in"] = True
         self.balls.append(b)
 
     def tension_targets(self):
         return [(self.C[0], self.C[1], "spike")] if self.solid and self.boomed is None else []
 
-    def edges(self):
-        """Шесть сторон двух треугольников: (нормаль наружу x, y)."""
-        return [(math.cos(self.rot + i * TAU / 6 + math.pi / 6), math.sin(self.rot + i * TAU / 6 + math.pi / 6))
-                for i in range(6)]
+    def arms(self):
+        """Лучи: (шарнир x, y, направление x, y, нормаль наружу x, y) — координаты от центра круга."""
+        R, s_, out = self.p["arena"] * self.k, self.dirn, []
+        for i in range(6):
+            a = math.pi / 2 + i * TAU / 6
+            d, n = a + math.pi - s_ * self.phi, a + s_ * (math.pi / 2 - self.phi)
+            out.append((math.cos(a) * R, math.sin(a) * R, math.cos(d), math.sin(d), math.cos(n), math.sin(n)))
+        return out
 
     def update(self, dt):
         p, k, C = self.p, self.k, self.C
@@ -2147,60 +2148,64 @@ class StarIris(Sweeper):
                 self.reset_at = self.t
             return
         T1, T2 = p["period"] * 0.68, p["period"] * 0.32
-        inn = [b for b in self.balls if b.get("in")]
-        old = self.h
+        old = self.phi
         if self.solid:
+            inn = [b for b in self.balls if b.get("in")]
             self.ph += dt / T1
-            x = min(1.0, self.ph)
-            self.h = R * (self.HMAX - (self.HMAX - 0.05) * (x * x * (3 - 2 * x)))
-            self.rot += self.dirn * math.radians(p["spin"]) * dt / T1
-            tips = self.in_tips() if self.h < 0.5 * R else []
-            # плотнее уже не сжать: площадь шестиугольника и всех лучей одинаковая
-            need = max(0.075 * R, 1.1 * p["ball"] * k * math.sqrt(max(len(inn), len(tips) * 1.35) + 1))
-            inn = inn + tips
-            if inn and self.h <= need:
+            x = min(1.0, max(0.0, self.ph - 0.12) / 0.88)  # миг стоит ровной звездой, потом закручивается
+            self.phi = self.OPEN + (0.045 - self.OPEN) * x * x * (3 - 2 * x)
+            need = max(0.07 * R, 1.08 * p["ball"] * k * math.sqrt(len(inn) + 1))  # плотнее уже не сжать
+            if inn and R * math.sin(self.phi) <= need:
                 self.crush(inn)
             elif self.ph >= 1:
                 self.release()
         else:
             self.ph += dt / T2
             x = min(1.0, self.ph)
-            self.h = self.h0 + (R * self.HMAX - self.h0) * (1 - (1 - x) ** 2)
-            if self.ph >= 1:  # раскрылась — снова твёрдая, всё, что внутри, поймано
+            self.phi = self.p0 + (self.OPEN - self.p0) * (1 - (1 - x) ** 2)
+            if self.ph >= 1:  # снова звезда: лучи твёрдые, всё, что в середине, поймано
                 self.solid, self.ph = True, 0.0
-                self.rot %= TAU
-                ed = self.edges()
+                h, ar = R * math.sin(self.phi), self.arms()
                 for b in self.balls:
                     dx, dy = b["x"] - C[0], b["y"] - C[1]
-                    b["in"] = all(dx * nx + dy * ny < self.h for nx, ny in ed)
-        vh = (self.h - old) / dt if dt else 0.0
-        ed = self.edges()
-        w = self.dirn * math.radians(p["spin"]) / T1 if self.solid else 0.0
-        half, th = math.sqrt(3) * self.h, p["thick"] * k / 2
+                    b["in"] = all(dx * a[4] + dy * a[5] < h for a in ar)
+        self.dphi = (self.phi - old) / dt if dt else 0.0
+        ar, h, L = self.arms(), R * math.sin(self.phi), R * math.sqrt(3)
+        th = p["thick"] * k / 2
         want = p["speed"] * k
         for b in self.balls:
             self.move(b, dt, g=0)
             r = b["r"]
             if self.solid:
-                for nx, ny in ed:
+                for px, py, ux, uy, nx, ny in ar:
                     dx, dy = b["x"] - C[0], b["y"] - C[1]
-                    q, t = dx * nx + dy * ny - self.h, -dx * ny + dy * nx
+                    q = dx * nx + dy * ny - h
                     if b.get("in"):
                         sgn = -1
                         if q < -th - r:
                             continue
-                    elif abs(t) > half or abs(q) > th + r:
-                        continue
+                        u = R
                     else:
+                        if abs(q) > th + r:
+                            continue
+                        u = (dx - px) * ux + (dy - py) * uy
+                        if u < 0 or u > L:
+                            continue
                         sgn = 1 if q > 0 else -1
                     sh = sgn * (th + r) - q
                     b["x"] += nx * sh
                     b["y"] += ny * sh
-                    wall = vh + w * -t * 0.3
+                    wall = self.dphi * u  # скорость луча в этой точке: вращается вокруг шарнира
                     vn = b["vx"] * nx + b["vy"] * ny
                     if (vn - wall) * sgn < 0:
-                        b["vx"] += nx * (wall - vn) * 1.4
-                        b["vy"] += ny * (wall - vn) * 1.4
+                        b["vx"] += nx * (wall - vn) * 1.3
+                        b["vy"] += ny * (wall - vn) * 1.3
+            else:  # лучи раскрываются — шарики тянет обратно к середине
+                dx, dy = b["x"] - C[0], b["y"] - C[1]
+                d = math.hypot(dx, dy) or 1
+                if d > 0.3 * R and self.ph > 0.25:
+                    b["vx"] -= dx / d * 900 * k * dt
+                    b["vy"] -= dy / d * 900 * k * dt
             self.inside_circle(b, C[0], C[1], R - 2 * k, keep=False, jitter=0, rest=0.8)
             sp = math.hypot(b["vx"], b["vy"]) or 1
             f = 1 + (want / sp - 1) * min(1.0, dt * 1.6)
@@ -2215,25 +2220,13 @@ class StarIris(Sweeper):
         elif not p["boom"] and full and not self.dur and self.reset_at is None:
             self.reset_at = self.t + 4
 
-    def in_tips(self):
-        """Шарики, пойманные в лучах: внутри одного из треугольников, но не в середине."""
-        ed, C, out = self.edges(), self.C, []
-        for b in self.balls:
-            if b.get("in"):
-                continue
-            dx, dy = b["x"] - C[0], b["y"] - C[1]
-            if dx * dx + dy * dy < 4 * self.h * self.h and any(
-                    all(dx * nx + dy * ny < self.h for nx, ny in ed[t::2]) for t in (0, 1)):
-                out.append(b)
-        return out
-
     def release(self):
-        self.solid, self.ph, self.h0 = False, 0.0, self.h
+        self.solid, self.ph, self.p0 = False, 0.0, self.phi
         for b in self.balls:
             b["in"] = False
 
     def crush(self, inn):
-        """Сжало: вспышка в центре, каждый шарик — в горсть новых, шестью кучками между лучами."""
+        """Скрутило до конца: вспышка в центре, каждый шарик — в горсть новых, шестью кучками между шарнирами."""
         p, k, C = self.p, self.k, self.C
         R = p["arena"] * k
         self.last = self.t
@@ -2245,14 +2238,14 @@ class StarIris(Sweeper):
         self.balls = [b for b in self.balls if id(b) not in ids]
         rgb = self.ball_rgb({"c": c - 1})
         self.burst(C[0], C[1], rgb, 40, 420)
-        self.ghosts.append([C[0], C[1], self.h, 0.9, rgb])
+        self.ghosts.append([C[0], C[1], R * math.sin(self.phi), 0.9, rgb])
         r = p["ball"] * k
         for i in range(total):
-            a = self.rot + (i % 6) * TAU / 6 + math.pi / 6
+            a = (i % 6) * TAU / 6
             j = i // 6  # спиралью вокруг центра кучки
             q, rr = j * 2.39996, 1.9 * r * math.sqrt(j)
-            x = C[0] + math.cos(a) * R * 0.62 + math.cos(q + a) * rr
-            y = C[1] + math.sin(a) * R * 0.62 + math.sin(q + a) * rr
+            x = C[0] + math.cos(a) * R * 0.6 + math.cos(q + a) * rr
+            y = C[1] + math.sin(a) * R * 0.6 + math.sin(q + a) * rr
             b = self.new_ball(x=x, y=y, c=c, angle=a + self.rng.uniform(-0.7, 0.7),
                               speed=p["speed"] * self.rng.uniform(0.8, 1.6))
             b["in"] = False
@@ -2265,45 +2258,48 @@ class StarIris(Sweeper):
         k, C = self.k, self.C
         R = self.p["arena"] * k
         chroma = self.p.get("palette") == "chroma"
-        ctx.save()
         if self.boomed is None:
             ctx.new_path()
             ctx.arc(C[0], C[1], R, 0, TAU)
             ctx.set_source_rgb(*(self.col(0.5) if chroma else (0.95, 0.95, 0.96)))
             ctx.set_line_width(3 * k)
-            ctx.stroke_preserve()
-            ctx.clip()
+            ctx.stroke()
         if self.glow > 0 and not chroma:
             g = cairo.RadialGradient(C[0], C[1], 0, C[0], C[1], R * 0.5)
             g.add_color_stop_rgba(0, 1, 1, 0.9, 0.55 * self.glow)
             g.add_color_stop_rgba(1, 1, 1, 0.9, 0)
+            ctx.new_path()
+            ctx.arc(C[0], C[1], R * 0.5, 0, TAU)
             ctx.set_source(g)
-            ctx.paint()
+            ctx.fill()
         f = 1.0 if self.solid or chroma else 0.42  # раскрывается — тусклая, шарики проходят насквозь
         metal = tuple(c * f for c in (0.66, 0.68, 0.73))
-        tips = [(C[0] + math.cos(self.rot + math.pi / 2 + i * TAU / 6) * 2 * self.h,
-                 C[1] + math.sin(self.rot + math.pi / 2 + i * TAU / 6) * 2 * self.h) for i in range(6)]
-        ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+        L = R * math.sqrt(3)
+        ar = [(C[0] + a[0], C[1] + a[1], a[2], a[3]) for a in self.arms()]
 
-        def side(a, b):
-            self.bar(ctx, lambda c: (c.move_to(*a), c.line_to(*b)), self.p["thick"] * k, metal)
-        for t in (0, 1):
-            q = tips[t::2]
-            for i in range(3):
-                side(q[i], q[(i + 1) % 3])
-        for t in (0,):  # переплетение: первый треугольник через раз снова сверху
-            q = tips[t::2]
-            for i in range(3):
-                a, b = q[i], q[(i + 1) % 3]
-                m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-                side(m, (a[0] + (b[0] - a[0]) * 0.8, a[1] + (b[1] - a[1]) * 0.8))
-        for x, y in tips:
-            for rr, c in ((7, .9), (3, .15)):
-                ctx.new_path()
-                ctx.arc(x, y, rr * k, 0, TAU)
-                ctx.set_source_rgb(*[c * (1 if chroma else max(f, .5))] * 3)
-                ctx.fill()
-        ctx.restore()
+        def arm(a, u0, u1):
+            self.bar(ctx, lambda c: (c.move_to(a[0] + a[2] * u0, a[1] + a[3] * u0),
+                                     c.line_to(a[0] + a[2] * u1, a[1] + a[3] * u1)), self.p["thick"] * k, metal)
+        for a in ar:
+            arm(a, 0, L)
+        arm(ar[0], 0, L * 0.5)  # чтобы лучи лежали по кругу внахлёст: первый — тоже поверх последнего
+        for i, a in enumerate(ar):  # шарниры-шестерёнки на круге
+            ctx.save()
+            ctx.translate(a[0], a[1])
+            ctx.rotate(self.phi * 6 * self.dirn)
+            ctx.new_path()
+            for j in range(16):
+                rr = (11 if j % 4 in (0, 1) else 8) * k
+                q = j * TAU / 16
+                (ctx.move_to if j == 0 else ctx.line_to)(math.cos(q) * rr, math.sin(q) * rr)
+            ctx.close_path()
+            ctx.set_source_rgb(*(self.col(0.5) if chroma else (0.86, 0.87, 0.9)))
+            ctx.fill()
+            ctx.new_path()
+            ctx.arc(0, 0, 3 * k, 0, TAU)
+            ctx.set_source_rgb(0.15, 0.15, 0.17)
+            ctx.fill()
+            ctx.restore()
 
 
 class Spikes(Base):
