@@ -2109,7 +2109,9 @@ class StarIris(Sweeper):
         P("mult", "Новых шариков из одного", "int", 6, 2, 10),
         P("max", "Максимум шариков", "int", 460, 30, 700, 10),
         P("ball", "Размер шарика", "float", 7.5, 4, 14, 0.5),
-        P("speed", "Скорость шариков", "int", 120, 20, 500, 10),
+        P("speed", "Сила разлёта", "int", 330, 60, 900, 10),
+        P("grav", "Гравитация", "int", 0, 0, 1500, 10),
+        P("bounce", "Упругость отскока", "float", 0.95, 0.3, 1.0, 0.05),
         P("boom", "Взрыв, когда круг забит", "bool", True),
         P("fill", "За сколько секунд круг заполнится", "int", 35, 10, 120, 1),
     ]
@@ -2123,7 +2125,7 @@ class StarIris(Sweeper):
         self.dirn = self.rng.choice((-1, 1))
         self.phi, self.dphi = self.OPEN, 0.0
         self.solid, self.ph, self.glow = True, 0.0, 0.0
-        b = self.new_ball(x=self.C[0] - 60 * self.k, y=self.C[1] + 30 * self.k, c=0)
+        b = self.new_ball(x=self.C[0] - 60 * self.k, y=self.C[1] + 30 * self.k, c=0, speed=self.p["speed"] * 0.5)
         b["in"] = True
         self.balls.append(b)
 
@@ -2153,12 +2155,12 @@ class StarIris(Sweeper):
             inn = [b for b in self.balls if b.get("in")]
             self.ph += dt / T1
             x = min(1.0, max(0.0, self.ph - 0.12) / 0.88)  # миг стоит ровной звездой, потом закручивается
-            self.phi = self.OPEN + (0.045 - self.OPEN) * x * x * (3 - 2 * x)
-            need = max(0.07 * R, 1.08 * p["ball"] * k * math.sqrt(len(inn) + 1))  # плотнее уже не сжать
-            if inn and R * math.sin(self.phi) <= need:
-                self.crush(inn)
-            elif self.ph >= 1:
-                self.release()
+            self.phi = self.OPEN + (0.02 - self.OPEN) * x * x * (3 - 2 * x)
+            if self.ph >= 1:  # всегда до самого конца: шарики лучи не останавливают
+                if inn:
+                    self.crush(inn)
+                else:
+                    self.release()
         else:
             self.ph += dt / T2
             x = min(1.0, self.ph)
@@ -2172,19 +2174,22 @@ class StarIris(Sweeper):
         self.dphi = (self.phi - old) / dt if dt else 0.0
         ar, h, L = self.arms(), R * math.sin(self.phi), R * math.sqrt(3)
         th = p["thick"] * k / 2
-        want = p["speed"] * k
+        top, el = 1300 * k, float(p["bounce"])
         for b in self.balls:
-            self.move(b, dt, g=0)
+            self.move(b, dt)  # только инерция и гравитация: ничего никуда не притягивает
             r = b["r"]
             if self.solid:
                 for px, py, ux, uy, nx, ny in ar:
                     dx, dy = b["x"] - C[0], b["y"] - C[1]
                     q = dx * nx + dy * ny - h
                     if b.get("in"):
-                        sgn = -1
-                        if q < -th - r:
+                        sgn, u = -1, R  # пойман: сжимается вместе с шестиугольником, в конце — почти в точку
+                        lim = max(0.0, h - th - r)
+                        if q + h <= lim:
                             continue
-                        u = R
+                        b["x"] -= nx * (q + h - lim)
+                        b["y"] -= ny * (q + h - lim)
+                        q = -th - r
                     else:
                         if abs(q) > th + r:
                             continue
@@ -2198,21 +2203,25 @@ class StarIris(Sweeper):
                     wall = self.dphi * u  # скорость луча в этой точке: вращается вокруг шарнира
                     vn = b["vx"] * nx + b["vy"] * ny
                     if (vn - wall) * sgn < 0:
-                        b["vx"] += nx * (wall - vn) * 1.3
-                        b["vy"] += ny * (wall - vn) * 1.3
-            else:  # лучи раскрываются — шарики тянет обратно к середине
-                dx, dy = b["x"] - C[0], b["y"] - C[1]
-                d = math.hypot(dx, dy) or 1
-                if d > 0.3 * R and self.ph > 0.25:
-                    b["vx"] -= dx / d * 900 * k * dt
-                    b["vy"] -= dy / d * 900 * k * dt
-            self.inside_circle(b, C[0], C[1], R - 2 * k, keep=False, jitter=0, rest=0.8)
-            sp = math.hypot(b["vx"], b["vy"]) or 1
-            f = 1 + (want / sp - 1) * min(1.0, dt * 1.6)
-            b["vx"] *= f
-            b["vy"] *= f
+                        # отскок от движущейся стенки: относительная скорость меняет знак
+                        b["vx"] += nx * (wall - vn) * (1 + el)
+                        b["vy"] += ny * (wall - vn) * (1 + el)
+            self.inside_circle(b, C[0], C[1], R - 2 * k, keep=False, jitter=0, rest=el)
+            sp = math.hypot(b["vx"], b["vy"])
+            if sp > top:
+                b["vx"] *= top / sp
+                b["vy"] *= top / sp
         for _ in range(2 if len(self.balls) > 150 else 1):
             Traps.collide_balls(self)
+        if self.solid:  # шарики расталкивают друг друга, но не лучи
+            lim = max(0.0, h - th - p["ball"] * k)
+            for b in self.balls:
+                if b.get("in"):
+                    for a in ar + ar:
+                        q = (b["x"] - C[0]) * a[4] + (b["y"] - C[1]) * a[5] - lim
+                        if q > 0:
+                            b["x"] -= a[4] * q
+                            b["y"] -= a[5] * q
         full = len(self.balls) >= p["max"] * 0.97
         late = self.dur and self.t - self.t0 > self.dur - 3.2
         if p["boom"] and (late or (not self.dur and full)):
@@ -2238,7 +2247,7 @@ class StarIris(Sweeper):
         self.balls = [b for b in self.balls if id(b) not in ids]
         rgb = self.ball_rgb({"c": c - 1})
         self.burst(C[0], C[1], rgb, 40, 420)
-        self.ghosts.append([C[0], C[1], R * math.sin(self.phi), 0.9, rgb])
+        self.ghosts.append([C[0], C[1], 0.05 * R, 0.9, rgb])
         r = p["ball"] * k
         for i in range(total):
             a = (i % 6) * TAU / 6
@@ -2246,8 +2255,9 @@ class StarIris(Sweeper):
             q, rr = j * 2.39996, 1.9 * r * math.sqrt(j)
             x = C[0] + math.cos(a) * R * 0.6 + math.cos(q + a) * rr
             y = C[1] + math.sin(a) * R * 0.6 + math.sin(q + a) * rr
-            b = self.new_ball(x=x, y=y, c=c, angle=a + self.rng.uniform(-0.7, 0.7),
-                              speed=p["speed"] * self.rng.uniform(0.8, 1.6))
+            # взрывом отбрасывает от центра; к середине вернутся сами, отскочив от круга
+            b = self.new_ball(x=x, y=y, c=c, angle=math.atan2(y - C[1], x - C[0]) + self.rng.uniform(-0.12, 0.12),
+                              speed=p["speed"] * self.rng.uniform(0.75, 1.25))
             b["in"] = False
             self.balls.append(b)
         self.count += 1
