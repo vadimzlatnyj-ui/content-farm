@@ -65,8 +65,8 @@ def main():
     ff("-f", "lavfi", "-i", "color=c=0x07060c:s=1080x960:r=30:d=2,drawbox=x=0:y=0:w=540:h=960:c=0xF0A020:t=fill",
        "-c:v", "libx264", "-pix_fmt", "yuv420p", p("zal.mp4"))
     compose.compose(p("bd.mp4"), p("zal.mp4"), p("top.mp4"), duration=1.5, backdrop=True)
-    px = np.frombuffer(ff("-ss", "1", "-i", p("bd.mp4"), "-frames:v", "1", "-vf", "crop=1080:400:0:1240,scale=2:1:flags=area",
-                          "-pix_fmt", "rgb24", "-f", "rawvideo", "-"), np.uint8).reshape(2, 3).astype(int)
+    px = np.frombuffer(ff("-ss", "1", "-i", p("bd.mp4"), "-frames:v", "1", "-vf", "crop=1080:400:0:1240",
+                          "-pix_fmt", "rgb24", "-f", "rawvideo", "-"), np.uint8).reshape(400, 1080, 3)[200, [200, 900]].astype(int)
     print("фон под залипалкой: слева", px[0], "справа", px[1])
     bad |= not (px[0][0] > 200 and px[1][2] > 100 and px[1][2] > px[1][0] + 50)
     return bad
