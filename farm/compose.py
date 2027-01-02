@@ -191,9 +191,19 @@ def fill_filter(idx, w, h, src, out):
             f"[{p}z][{p}fa]blend=all_mode=addition,format=yuv420p[{out}]")
 
 
+def backdrop_filter(idx, w, h, src, out):
+    """Размытое видео самого ролика [idx] под залипалкой [src]: там, где у залипалки тёмный фон."""
+    return (f"[{idx}:v]fps=30,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},scale={w // 10}:{h // 10},"
+            f"gblur=sigma=5,scale={w}:{h}:flags=bicubic,setsar=1,format=gbrp,lutrgb=r=val*0.72:g=val*0.72:b=val*0.72[bd];"
+            f"[{src}]format=gbrp,split[bz][bq];[bq]extractplanes=g+b+r[bg][bb][br];"
+            f"[bg][bb]blend=all_mode=lighten[bm];[bm][br]blend=all_mode=lighten,"
+            f"lut=c0='min(max(val-22\\,0)*4\\,255)',split=3[b1][b2][b3];[b1][b2][b3]mergeplanes=0x001020:gbrp[bk];"
+            f"[bd][bz][bk]maskedmerge,format=yuv420p[{out}]")
+
+
 def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0, title="",
             subtitles=None, ad=None, bottom_start=0.0, pings_wav=None, ping_volume=0.25,
-            family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None,
+            family="Montserrat", ffmpeg="ffmpeg", crf=20, layout="split", bottom_loop=False, bottom_fill=None, backdrop=False,
             bleeps=None, top_fit="crop"):
     """Собирает шортс.
 
@@ -250,9 +260,12 @@ def compose(out_path, bottom_video, top_video=None, top_start=0.0, duration=30.0
         loop = ["-stream_loop", "-1"] if bottom_loop else []
         i_bot = add_input([*loop, "-ss", f"{bottom_start:.3f}", "-t", f"{duration:.3f}", "-i", bottom_video])
         filters.append(f"[{i_bot}:v]scale={W}:{HALF}:force_original_aspect_ratio=increase,crop={W}:{HALF},"
-                       f"setsar=1,fps=30[{'bot0' if bottom_fill else 'bot'}]")
+                       f"setsar=1,fps=30[{'bot0' if bottom_fill or backdrop else 'bot'}]")
         if bottom_fill:  # залипалка-хромакей: в зелёных стенках — фото или видео
             filters.append(fill_filter(add_input(fill_input_args(bottom_fill, duration)), W, HALF, "bot0", "bot"))
+        elif backdrop:
+            filters.append(backdrop_filter(add_input(["-ss", f"{top_start:.3f}", "-t", f"{duration:.3f}", "-i", top_video]),
+                                           W, HALF, "bot0", "bot"))
         filters.append("[top][bot]vstack=inputs=2[v0]")
     else:
         pings_wav = None

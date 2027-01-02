@@ -2312,6 +2312,155 @@ class StarIris(Sweeper):
             ctx.restore()
 
 
+class Layers(Base):
+    ID = "layers"
+    NAME = "Кольца-слои"
+    DESC = ("Колечко скачет по кругу и с каждым ударом растёт. Заполнило весь круг — прилипло цветным слоем к стенке, "
+            "и внутри появляется новое. Так слой за слоем, пока в середине не останется места")
+    PARAMS = [
+        P("arena", "Размер круга", "int", 270, 180, 290, 5),
+        P("layers", "Сколько слоёв", "int", 18, 5, 40, 1),
+        P("core", "Сколько останется в середине", "float", 0.14, 0.05, 0.5, 0.01),
+        P("line", "Толщина летящего колечка", "float", 0.5, 0.2, 1.0, 0.05),
+        P("ball", "Начальный размер колечка", "float", 9, 4, 30, 1),
+        P("speed", "Скорость колечка", "int", 380, 100, 1000, 10),
+        P("grav", "Гравитация", "int", 200, 0, 1500, 10),
+        P("fill", "За сколько секунд заполнится", "int", 40, 10, 120, 1),
+    ]
+    STOPS = [(1, .8, .22), (.97, .55, .18), (.93, .38, .3), (.8, .26, .47), (.56, .24, .6), (.27, .38, .78),
+             (.08, .6, .62)]
+
+    def reset(self):
+        self.t0 = self.t
+        self.done = []       # (внешний радиус, номер слоя, когда прилип)
+        self.end = None
+        self.fx_hit = []
+        R = self.p["arena"] * self.k
+        n = int(self.p["layers"])
+        self.step_r = R * (1 - self.p["core"]) / n
+        # время слоя — по размеру круга: чем меньше места, тем быстрее
+        w = [R - i * self.step_r for i in range(n)]
+        self.share = [x / sum(w) for x in w]
+        self.spawn()
+
+    def total(self):
+        return max(4.0, self.dur - 1.8 if self.dur else float(self.p["fill"]))
+
+    def room(self):
+        return self.p["arena"] * self.k - len(self.done) * self.step_r
+
+    def spawn(self):
+        k = self.k
+        R = self.room()
+        b = self.new_ball(x=self.C[0] + self.rng.uniform(-.3, .3) * R, y=self.C[1] - self.rng.uniform(0, .3) * R, c=0,
+                          angle=self.rng.uniform(0.15, 0.85) * math.pi)
+        b["r"] = b["to"] = min(self.p["ball"] * k, R * 0.3)
+        b["t"] = self.t
+        self.balls = [b]
+        self.until = self.t0 + self.total() * sum(self.share[:len(self.done) + 1])
+
+    def layer_rgb(self, i):
+        u = i / max(1, int(self.p["layers"]) - 1)
+        st = self.STOPS[:-1] if self.p.get("palette") == "chroma" else self.STOPS
+        if self.p.get("palette") not in ("rainbow", "chroma", None):  # своя палитра из настроек
+            return self.col(u * 0.95)
+        x = u * (len(st) - 1)
+        j = min(len(st) - 2, int(x))
+        return tuple(a + (b - a) * (x - j) for a, b in zip(st[j], st[j + 1]))
+
+    def ball_rgb(self, b):
+        return self.layer_rgb(len(self.done))
+
+    def tension_targets(self):
+        """Колечко почти заполнило круг — вот-вот прилипнет."""
+        if not self.balls:
+            return []
+        b, R = self.balls[0], self.room()
+        if b["r"] < R * 0.72:
+            return []
+        a = math.atan2(b["y"] - self.C[1], b["x"] - self.C[0])
+        return [(self.C[0] + math.cos(a) * R, self.C[1] + math.sin(a) * R, "exit")]
+
+    def update(self, dt):
+        k, C = self.k, self.C
+        if self.end is not None:
+            if self.t - self.end > 2.5 and self.reset_at is None and not self.dur:
+                self.reset_at = self.t
+            return
+        b, R = self.balls[0], self.room()
+        self.move(b, dt)
+        b["r"] += (b["to"] - b["r"]) * min(1.0, dt * 16)  # растёт пружинисто, а не рывком
+        if self.inside_circle(b, C[0], C[1], R, rest=1.0, jitter=50):
+            a = math.atan2(b["y"] - C[1], b["x"] - C[0])
+            left = max(0.02, self.until - self.t)
+            gone = self.t - b["t"]
+            b["t"] = self.t
+            # с каждым ударом — столько, чтобы заполнить круг ровно к своему сроку
+            b["to"] = min(R, b["to"] + max((R - b["to"]) * min(1.0, gone / left), 0.35 * k))
+            self.ping()
+            self.burst(C[0] + math.cos(a) * R, C[1] + math.sin(a) * R, self.ball_rgb(b), 5, 120)
+        if b["r"] >= R - 1.2 * k or self.t > self.until + 0.4:
+            i = len(self.done)
+            self.done.append((R, i, self.t))
+            self.burst(C[0], C[1], self.layer_rgb(i), 24, 320)
+            self.count += 1
+            self.ping(idx=self.count)
+            if len(self.done) >= int(self.p["layers"]):  # места больше нет — финал
+                self.end = self.t
+                self.balls = []
+                self.ghosts.append([C[0], C[1], self.room(), 1.0, self.layer_rgb(i)])
+                self.break_fx(C[0], C[1], self.p["arena"] * k, self.layer_rgb(0), "dots")
+            else:
+                self.spawn()
+
+    def draw_balls(self, ctx):
+        """Летит не шарик, а колечко — внутри пусто."""
+        for b in self.balls:
+            w = max(1.6 * self.k, min(self.step_r * self.p["line"], b["r"] * 0.6))
+            c = self.ball_rgb(b)
+            for lw, al in ((w + 2 * self.k, 0.55), (w, 1.0)):
+                ctx.new_path()
+                ctx.arc(b["x"], b["y"], max(0.5, b["r"] - w / 2), 0, TAU)
+                ctx.set_source_rgba(*((.08, .06, .1) if al < 1 else c), al)
+                ctx.set_line_width(lw)
+                ctx.stroke()
+
+    def paint(self, ctx):
+        k, C = self.k, self.C
+        R = self.p["arena"] * k
+        chroma = self.p.get("palette") == "chroma"
+        for r, i, t in self.done:
+            age = min(1.0, (self.t - t) / 0.35)
+            w = self.step_r
+            c = self.layer_rgb(i)
+            if age < 1:  # только что прилип — вспыхивает
+                c = tuple(x + (1 - x) * 0.7 * (1 - age) for x in c)
+            ctx.new_path()
+            ctx.arc(C[0], C[1], r - w / 2, 0, TAU)
+            ctx.set_source_rgb(*c)
+            ctx.set_line_width(w + 0.5 * k)
+            ctx.stroke()
+            ctx.new_path()
+            ctx.arc(C[0], C[1], r, 0, TAU)
+            ctx.set_source_rgba(.1, .06, .08, .55)
+            ctx.set_line_width(1.1 * k)
+            ctx.stroke()
+        ctx.new_path()
+        ctx.arc(C[0], C[1], R + 1 * k, 0, TAU)
+        ctx.set_source_rgb(*(self.col(0.5) if chroma else (0.62, 0.6, 0.55)))
+        ctx.set_line_width(2 * k)
+        ctx.stroke()
+        if self.end is not None:
+            pulse = 0.5 + 0.5 * math.sin((self.t - self.end) * 6)
+            ctx.new_path()
+            ctx.arc(C[0], C[1], self.room() * (0.55 + 0.3 * pulse), 0, TAU)
+            ctx.set_source_rgba(*self.layer_rgb(len(self.done) - 1), 0.9)
+            ctx.fill()
+
+    def info(self):
+        return f"Слоёв: {len(self.done)} из {int(self.p['layers'])}"
+
+
 class Spikes(Base):
     ID = "spikes"
     NAME = "Шахта с шипами"
@@ -3837,7 +3986,7 @@ class WallEater(Base):
         return f"Стены осталось: {100 * len(self.cells) / max(1, self.total):.0f}%"
 
 
-CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Gears, Crusher, Sweeper, StarIris, Shapes,
+CLASSES = {c.ID: c for c in (Rings, Polygons, Grow, Breaker, Multiply, Traps, Gears, Crusher, Sweeper, StarIris, Layers, Shapes,
                               ThousandRings,
                               ThousandGlow, WallEater, Spikes, Plinko, Pendulum, PaintWar, Strings, Bubbles, Spiro)}
 PRESET_NAMES = {k: c.NAME for k, c in CLASSES.items()}

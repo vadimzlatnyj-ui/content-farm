@@ -60,6 +60,15 @@ def main():
                 worst = max(map(abs, sh)) if sh else 9
                 print(name, src, what, "сдвиг до", worst, "с, меток", len(sh))
                 bad |= m is compose and (worst > 0.06 or len(sh) < 17)
+    # размытый ролик под залипалкой: в тёмных местах низа должен быть виден фон из верхнего видео
+    ff("-f", "lavfi", "-i", "color=c=0x3050C0:s=640x360:r=30:d=2", "-c:v", "libx264", p("top.mp4"))
+    ff("-f", "lavfi", "-i", "color=c=0x07060c:s=1080x960:r=30:d=2,drawbox=x=0:y=0:w=540:h=960:c=0xF0A020:t=fill",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", p("zal.mp4"))
+    compose.compose(p("bd.mp4"), p("zal.mp4"), p("top.mp4"), duration=1.5, backdrop=True)
+    px = np.frombuffer(ff("-ss", "1", "-i", p("bd.mp4"), "-frames:v", "1", "-vf", "crop=1080:400:0:1240,scale=2:1:flags=area",
+                          "-pix_fmt", "rgb24", "-f", "rawvideo", "-"), np.uint8).reshape(2, 3).astype(int)
+    print("фон под залипалкой: слева", px[0], "справа", px[1])
+    bad |= not (px[0][0] > 200 and px[1][2] > 100 and px[1][2] > px[1][0] + 50)
     return bad
 
 

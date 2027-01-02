@@ -178,6 +178,14 @@ def pick_fill(video, cfg):
     return "gradient"
 
 
+def want_backdrop(video, cfg):
+    """Показывать ли под залипалкой размытый ролик: auto — у пресетов, которым это идёт, all — у всех, none."""
+    mode = str(cfg["zalip"].get("backdrop", "auto"))
+    if mode == "none" or not video or is_chroma(video) or video in own_items():
+        return False
+    return mode == "all" or "layers" in os.path.basename(video)
+
+
 def chroma_params(params, cfg):
     """Случайные залипалки становятся хромакеем с вероятностью zalip.fill_chance (если есть фото/видео)."""
     if params.get("palette") != "chroma" and fill_files(cfg) and \
@@ -292,7 +300,8 @@ def make_short(out, top_video, start, duration, title, subs, cfg, layout="split"
         compose.compose(target, zv, top_video, top_start=start, duration=duration, title=title,
                         subtitles=subs, ad=ad_c, bottom_start=zs, bottom_loop=loop,
                         pings_wav=zw if vol > 0 else None, ping_volume=vol, family=cfg.get("font", "Montserrat"),
-                        bottom_fill=pick_fill(zv, cfg), bleeps=bleeps, top_fit=fit)
+                        bottom_fill=pick_fill(zv, cfg), bleeps=bleeps, top_fit=fit,
+                        backdrop=bool(top_video) and want_backdrop(zv, cfg))
     if mid:
         try:
             pts = pl.get("drops") or [mid["at"]]
